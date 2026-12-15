@@ -55,7 +55,13 @@
     👎 ✊ – Amaterasu<br>
     🤟 ✌️ – Domain Expansion<br>
     ✌️ ✊ – Itachi: you dissolve into crows<br>
-    <b>Teleports</b>: pick one at the bottom, press <b>T</b><br>
+    <b>Teleports</b> (or pick one at the bottom + <b>T</b>)<br>
+    👍 ☝️ ✋ Instant Transmission · 👍 ✋ ✊ Ranger<br>
+    👍 ✊ ✌️ Mjölnir · 👍 ☝️ ✊ Speed Force<br>
+    👎 ✋ ☝️ Apparition · 👎 ✌️ ✋ Jack Out<br>
+    👎 ☝️ ✌️ Kawarimi · 👎 ✋ ✌️ Hiraishin<br>
+    🤟 ✊ ✋ Kamui · 🤟 ✋ ✊ BAMF!<br>
+    🤟 ☝️ ✋ Sling Ring · 🤟 ✊ ☝️ Shunshin<br>
     <b>Two hands</b><br>
     palms together, then pull apart or thrust forward – Kamehameha
   </div>
@@ -621,6 +627,18 @@ const COMBOS = [
   {type:'amaterasu', jp:'天照',            name:'Amaterasu',        color:'#f33', seq:['Thumb_Down','Closed_Fist'],            dur:5500},
   {type:'crows',     jp:'烏分身の術',      name:"Itachi's Crow Substitution", color:'#e33', seq:['Victory','Closed_Fist'], dur:7000},
   {type:'domain',    jp:'領域展開',        name:'Unlimited Void',   color:'#c8f', seq:['ILoveYou','Victory'], alt:[['Thumb_Up','Victory']], dur:6500},
+  {type:'tp', tp:'instant',    jp:'瞬間移動',   name:'Instant Transmission', color:'#ffd84a', seq:['Thumb_Up', 'Pointing_Up', 'Open_Palm'], dur:1},
+  {type:'tp', tp:'ranger',     jp:'テレポート', name:'Ranger Teleport',      color:'#ff5a5a', seq:['Thumb_Up', 'Open_Palm', 'Closed_Fist'], dur:1},
+  {type:'tp', tp:'kawarimi',   jp:'変わり身の術', name:'Kawarimi no Jutsu',  color:'#e8e2d0', seq:['Thumb_Down', 'Pointing_Up', 'Victory'], dur:1},
+  {type:'tp', tp:'kamui',      jp:'神威',       name:'Kamui',                color:'#c070ff', seq:['ILoveYou', 'Closed_Fist', 'Open_Palm'], dur:1},
+  {type:'tp', tp:'bamf',       jp:'バンフ！',   name:'BAMF!',                color:'#b070ff', seq:['ILoveYou', 'Open_Palm', 'Closed_Fist'], dur:1},
+  {type:'tp', tp:'hiraishin',  jp:'飛雷神の術', name:'Hiraishin no Jutsu',   color:'#ffe14a', seq:['Thumb_Down', 'Open_Palm', 'Victory'], dur:1},
+  {type:'tp', tp:'slingring',  jp:'スリング・リング', name:'Sling Ring',     color:'#ff9a2a', seq:['ILoveYou', 'Pointing_Up', 'Open_Palm'], dur:1},
+  {type:'tp', tp:'shunshin',   jp:'瞬身の術',   name:'Shunshin no Jutsu',    color:'#a8e08a', seq:['ILoveYou', 'Closed_Fist', 'Pointing_Up'], dur:1},
+  {type:'tp', tp:'apparition', jp:'姿現し',     name:'Apparition',           color:'#9aa0b8', seq:['Thumb_Down', 'Open_Palm', 'Pointing_Up'], dur:1},
+  {type:'tp', tp:'mjolnir',    jp:'ミョルニル', name:'Mjölnir',              color:'#9cc8ff', seq:['Thumb_Up', 'Closed_Fist', 'Victory'], dur:1},
+  {type:'tp', tp:'speedforce', jp:'スピードフォース', name:'Speed Force',    color:'#ffd23a', seq:['Thumb_Up', 'Pointing_Up', 'Closed_Fist'], dur:1},
+  {type:'tp', tp:'jackout',    jp:'ジャックアウト', name:'Jack Out',         color:'#4dff7a', seq:['Thumb_Down', 'Victory', 'Open_Palm'], dur:1},
 ];
 let seq = [], seqTime = 0, cand = {name:null, since:0}, lastPushed = null;
 const jutsus = [], blasts = [];
@@ -664,6 +682,7 @@ function drawText(text, x, y, px, color, alpha){
 function addShake(mag, secs){ shakeMag = Math.max(shakeMag, mag); shakeT = Math.max(shakeT, secs); }
 
 function startJutsu(c){
+  if(c.tp){ startTeleport(c.tp); return; }
   const now = frameNow;
   const h = lastHand || {x:W/2,y:H/2,size:140};
   for(let i=jutsus.length-1;i>=0;i--) if(jutsus[i].type===c.type || (c.type==='crows' && jutsus[i].vanish)) jutsus.splice(i,1);

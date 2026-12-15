@@ -47,3 +47,8 @@ Pick an effect in the selector at the bottom right and press **T** (or the **T**
 Instant Transmission · Ranger Teleport (cycles Red/Blue/Yellow/Pink/Green/White) · Kawarimi (log substitution) · Kamui (vortex) · BAMF! · Hiraishin · Sling Ring (portal) · Shunshin (leaves) · Apparition · Mjölnir (lightning + rainbow beam) · Speed Force · Jack Out (code rain).
 
 All twelve are original code written for this project, inspired by the moments they are named after (no code, images or sound taken from any other project).
+
+### Hand signs for the teleports
+Every teleport starts with a rare sign (👍, 👎 or 🤟) followed by two more, so ordinary hand movement does not set them off:
+👍☝️✋ Instant Transmission · 👍✋✊ Ranger · 👍✊✌️ Mjölnir · 👍☝️✊ Speed Force · 👎✋☝️ Apparition · 👎✌️✋ Jack Out · 👎☝️✌️ Kawarimi · 👎✋✌️ Hiraishin · 🤟✊✋ Kamui · 🤟✋✊ BAMF! · 🤟☝️✋ Sling Ring · 🤟✊☝️ Shunshin.
+Hold each sign about 0.2 s. (The T key still works too.)
