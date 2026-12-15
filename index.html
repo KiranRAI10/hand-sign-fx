@@ -263,6 +263,18 @@ function frame(){
 }
 
 async function init(){
+  if(!navigator.mediaDevices?.getUserMedia){
+    throw new Error('Camera API unavailable. Open via http://localhost:8000 (or https), not a file:// path or an embedded preview.');
+  }
+  hud.textContent = 'Requesting camera… click Allow';
+  let stream;
+  try { stream = await navigator.mediaDevices.getUserMedia({video:{width:1280,height:720,facingMode:'user'}}); }
+  catch(e){
+    const msg = {NotAllowedError:'Camera permission denied. Allow it in the browser address bar (or the page is in an iframe without camera permission) and reload.',
+                 NotFoundError:'No camera found.', NotReadableError:'Camera is in use by another app. Close it and retry.'}[e.name];
+    throw new Error(msg || (e.name + ': ' + e.message));
+  }
+  video.srcObject = stream; await video.play();
   hud.textContent = 'Loading hand model…';
   const fileset = await FilesetResolver.forVisionTasks("./lib");
   const make = (delegate) => GestureRecognizer.createFromOptions(fileset, {
@@ -271,8 +283,6 @@ async function init(){
   });
   try { recognizer = await make("GPU"); }
   catch(e){ console.warn("GPU failed, using CPU", e); recognizer = await make("CPU"); }
-  const stream = await navigator.mediaDevices.getUserMedia({video:{width:1280,height:720,facingMode:'user'}});
-  video.srcObject = stream; await video.play();
   requestAnimationFrame(frame);
 }
 
