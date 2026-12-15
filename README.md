@@ -40,3 +40,10 @@ The crows are procedural 3D models (body, head, beak, 11 tail feathers, ~30 indi
 After the crows vanish you, a second flock flies back in and re-forms your image.
 
 **Itachi look:** the flock moves as one swirling river (shared vortex and wind, denser far crows, smoky trails) under a blood-red moon. While you are gone it keeps circling where you stood, then flies the same path in reverse to re-form you, ending with a feather-and-smoke burst.
+
+## Teleports (press T)
+Pick an effect in the selector at the bottom right and press **T** (or the **T** button). Stand still in front of the camera for 2-3 seconds first so the app learns your background; then you vanish and re-appear for real. Karasu Bunshin (the crows) is in the list too.
+
+Instant Transmission · Ranger Teleport (cycles Red/Blue/Yellow/Pink/Green/White) · Kawarimi (log substitution) · Kamui (vortex) · BAMF! · Hiraishin · Sling Ring (portal) · Shunshin (leaves) · Apparition · Mjölnir (lightning + rainbow beam) · Speed Force · Jack Out (code rain).
+
+All twelve are original code written for this project, inspired by the moments they are named after (no code, images or sound taken from any other project).

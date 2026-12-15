@@ -33,6 +33,7 @@
   <div id="seq"><em>sign a combo…</em></div>
   <div id="tools">
     <span id="keystate"></span>
+    <select id="tpsel" title="Teleport effect (press T)"></select><button id="tpgo" title="Teleport (T)">T</button>
     <label class="btn" title="Optional: play your own green-screen crow clip during the Itachi technique. Use only clips you are licensed to use (e.g. CC0).">🐦 Crow clip
       <input id="keyfile" type="file" accept="video/*" hidden></label>
     <select id="keymode" title="How the clip's background is removed">
@@ -54,6 +55,7 @@
     👎 ✊ – Amaterasu<br>
     🤟 ✌️ – Domain Expansion<br>
     ✌️ ✊ – Itachi: you dissolve into crows<br>
+    <b>Teleports</b>: pick one at the bottom, press <b>T</b><br>
     <b>Two hands</b><br>
     palms together, then pull apart or thrust forward – Kamehameha
   </div>
@@ -348,18 +350,18 @@ const noiseLow = (() => {
 const dissC = mk(LW,LH), dissCtx = dissC.getContext('2d'), dissImg = dissCtx.createImageData(LW,LH);
 const edgeC = mk(LW,LH), edgeCtx = edgeC.getContext('2d'), edgeImg = edgeCtx.createImageData(LW,LH);
 const dissUp = mk(320,180), dissUpCtx = dissUp.getContext('2d'), edgeUp = mk(320,180), edgeUpCtx = edgeUp.getContext('2d');
-let frontPts = [];                                   // points along the dissolving edge: crows and smoke are born here
+let frontPts = [], dissStyle, dissBox;                                   // points along the dissolving edge: crows and smoke are born here
 
 function buildDissolve(progress){
-  const dd = dissImg.data, ed = edgeImg.data, prog = progress*1.32; frontPts = [];
+  updateBox(); const st = dissStyle, dd = dissImg.data, ed = edgeImg.data, prog = progress*1.32; frontPts = [];
   for(let i=0;i<LW*LH;i++){
     const pv = personDil[i], p = pv < .3 ? 0 : pv > .6 ? 1 : (pv-.3)/.3;
     if(p <= 0){ dd[i*4+3] = 0; ed[i*4+3] = 0; continue; }
-    const y = (i/LW)|0, thr = noiseLow[i]*.8 + (y/LH)*.2;        // bottom of the body goes first, ragged
+    const y = (i/LW)|0, thr = st.fn(i%LW, y, noiseLow[i]);        // crows: bottom of the body goes first, ragged; other effects bring their own pattern
     const f = prog - thr;                                         // > 0 means already turned to crows
     dd[i*4+3] = Math.round(255*p*(f <= 0 ? 0 : f >= .08 ? 1 : f/.08));
     const band = f > -.05 && f < .2 ? (f < .06 ? (f+.05)/.11 : (.2-f)/.14) : 0;
-    ed[i*4] = 255; ed[i*4+1] = 70; ed[i*4+2] = 30; ed[i*4+3] = Math.round(255*p*Math.max(0,band));
+    const ec = typeof st.edge === 'function' ? st.edge(i%LW,y) : st.edge; ed[i*4] = ec[0]; ed[i*4+1] = ec[1]; ed[i*4+2] = ec[2]; ed[i*4+3] = Math.round(255*p*Math.max(0,band));
     if(band > .5 && frontPts.length < 90 && Math.random() < .012) frontPts.push([(i%LW)*8+4, y*8+4]);
   }
   dissCtx.putImageData(dissImg,0,0); edgeCtx.putImageData(edgeImg,0,0);
@@ -440,8 +442,8 @@ function drawCover(amount){
   ctx.globalCompositeOperation='lighter'; ctx.globalAlpha=.85; ctx.drawImage(edgeUp,0,0,W,H);     // glowing ember edge
   ctx.globalAlpha=1; ctx.globalCompositeOperation='source-over';
 }
-function vanishAmount(e, d){
-  const up = Math.max(0,Math.min(1,(e-.3)/2.6)), down = Math.max(0,Math.min(1,(d-e)/2.8)), t = Math.min(up,down);
+function vanishAmount(e, d, vt = {start:.3, up:2.6, down:2.8}){
+  const up = Math.max(0,Math.min(1,(e-vt.start)/vt.up)), down = Math.max(0,Math.min(1,(d-e)/vt.down)), t = Math.min(up,down);
   return t*t*(3-2*t);
 }
 
@@ -664,13 +666,13 @@ function addShake(mag, secs){ shakeMag = Math.max(shakeMag, mag); shakeT = Math.
 function startJutsu(c){
   const now = frameNow;
   const h = lastHand || {x:W/2,y:H/2,size:140};
-  for(let i=jutsus.length-1;i>=0;i--) if(jutsus[i].type===c.type) jutsus.splice(i,1);
+  for(let i=jutsus.length-1;i>=0;i--) if(jutsus[i].type===c.type || (c.type==='crows' && jutsus[i].vanish)) jutsus.splice(i,1);
   jutsus.push({type:c.type, t0:now, dur:c.dur/1000, x:h.x, y:h.y, size:h.size, sx:h.x, sy:h.y});
   banner = {text:c.jp, sub:c.name, color:c.color, t0:now, dur:2400};
   if(c.type==='domain') addShake(14,.6);
   if(c.type==='crows'){
     const j = jutsus[jutsus.length-1]; addShake(8,.4);
-    j.crows = []; j.burst = false; j.lastV = 0;
+    j.crows = []; j.burst = false; j.lastV = 0; j.vanish = true; j.vt = {start:.3, up:2.6, down:2.8}; j.dstyle = DISS_DEFAULT;
     if(keyReady) keyVid.currentTime = 0;
     crowSfx(); crowReturnSfx(c.dur/1000);
   }
@@ -979,6 +981,253 @@ function drawSharingan(x,y,r,a,rot){
   ctx.restore();
 }
 
+// ---------- teleport effects (press T) ----------
+// Twelve original effects written from scratch for this project, each inspired by a well-known anime / film "teleport" moment.
+// They all use the same machinery as the crow technique: the learned background hides your body while the effect dissolves you
+// in a style of its own (from the top, sideways, from the centre, in a spiral ...) and brings you back again at the end.
+const clamp01 = v => v < 0 ? 0 : v > 1 ? 1 : v;
+const sstep = v => { v = clamp01(v); return v*v*(3-2*v); };
+const pulse = (e,a,b,c,d) => sstep((e-a)/(b-a)) * (1 - sstep((e-c)/(d-c)));
+const hsv2rgb = h => { const f = n => { const k = (n + h*6) % 6; return 1 - Math.max(0, Math.min(k, 4-k, 1)); }; return [255*f(5)|0, 255*f(3)|0, 255*f(1)|0]; };
+const DEF_BOX = {x0:W*.34, y0:H*.1, x1:W*.66, y1:H*.95};
+let tpBox = {...DEF_BOX, cx:W/2, cy:H*.525, w:W*.32, h:H*.85}, boxAt = -1;
+dissBox = {x0:tpBox.x0/8, y0:tpBox.y0/8, w:tpBox.w/8, h:tpBox.h/8, cx:tpBox.cx/8, cy:tpBox.cy/8};
+function updateBox(){                                                                                      // bounding box of the person (smoothed)
+  if(boxAt === frameNow) return; boxAt = frameNow;
+  let x0 = LW, x1 = -1, y0 = LH, y1 = -1;
+  if(segmenter) for(let i=0;i<LW*LH;i++) if(personDil[i] > .5){ const x = i%LW, y = (i/LW)|0; if(x<x0) x0=x; if(x>x1) x1=x; if(y<y0) y0=y; if(y>y1) y1=y; }
+  const got = x1 - x0 > 4 && y1 - y0 > 6, t = got ? {x0:x0*8, y0:y0*8, x1:(x1+1)*8, y1:(y1+1)*8} : DEF_BOX, k = .3;
+  for(const q of ['x0','y0','x1','y1']) tpBox[q] += (t[q]-tpBox[q])*k;
+  tpBox.w = tpBox.x1-tpBox.x0; tpBox.h = tpBox.y1-tpBox.y0; tpBox.cx = (tpBox.x0+tpBox.x1)/2; tpBox.cy = (tpBox.y0+tpBox.y1)/2;
+  dissBox = {x0:tpBox.x0/8, y0:tpBox.y0/8, w:tpBox.w/8, h:tpBox.h/8, cx:tpBox.cx/8, cy:tpBox.cy/8};
+}
+const nb = (v,a,len) => clamp01((v-a)/(len||1));
+const DS = {                                                                                               // how the body dissolves (0 = first to go)
+  noise:   (x,y,nz) => nz*.8 + (y/LH)*.2,
+  instant: (x,y,nz) => nz*.35,
+  down:    (x,y,nz) => (1-nb(y,dissBox.y0,dissBox.h))*.84 + nz*.16,
+  sweepR:  (x,y,nz) => nb(x,dissBox.x0,dissBox.w)*.84 + nz*.16,
+  radial:  (x,y,nz) => Math.min(1, Math.hypot((x-dissBox.cx)/(dissBox.w*.6+1), (y-dissBox.cy)/(dissBox.h*.55+1))/1.1)*.8 + nz*.2,
+  spiral:  (x,y,nz) => ((Math.atan2(y-dissBox.cy,x-dissBox.cx)+Math.PI)/(2*Math.PI))*.5 + nb(y,dissBox.y0,dissBox.h)*.35 + nz*.15,
+};
+const DISS_DEFAULT = {fn:DS.noise, edge:[255,70,30]};
+dissStyle = DISS_DEFAULT;
+
+const once = (j,k,cond,fn) => { if(cond && !j['_'+k]){ j['_'+k] = 1; fn(); } };
+const glowC = (x,y,r,rgb,a) => { const g = ctx.createRadialGradient(x,y,0,x,y,r); g.addColorStop(0,`rgba(${rgb},${a})`); g.addColorStop(1,`rgba(${rgb},0)`); ctx.fillStyle = g; ctx.fillRect(x-r,y-r,r*2,r*2); };
+const lighter = fn => { ctx.save(); ctx.globalCompositeOperation = 'lighter'; fn(); ctx.restore(); };
+function speedLines(cx,cy,a,rgb,n=26,inner=.22){ if(a <= .01) return; lighter(() => { ctx.strokeStyle = `rgba(${rgb},${a})`;
+  for(let i=0;i<n;i++){ const an = rand(0,6.283), r0 = Math.max(W,H)*(inner+rand(0,.15)), r1 = r0 + rand(150,520); ctx.lineWidth = rand(1,4);
+    ctx.beginPath(); ctx.moveTo(cx+Math.cos(an)*r0, cy+Math.sin(an)*r0); ctx.lineTo(cx+Math.cos(an)*r1, cy+Math.sin(an)*r1); ctx.stroke(); } }); }
+function hLines(a,rgb,n=16){ if(a <= .01) return; lighter(() => { ctx.strokeStyle = `rgba(${rgb},${a})`;
+  for(let i=0;i<n;i++){ const y = rand(0,H), x = rand(-200,W), l = rand(200,700); ctx.lineWidth = rand(1,3.5); ctx.beginPath(); ctx.moveTo(x,y); ctx.lineTo(x+l,y); ctx.stroke(); } }); }
+function smokePuff(x,y,n,hue,sat,lum,size,speed=260){ for(let q=0;q<n;q++){ const a = rand(0,6.283), v = rand(speed*.2,speed);
+  spawn({x:x+rand(-20,20),y:y+rand(-30,30),vx:Math.cos(a)*v,vy:Math.sin(a)*v*.8,life:rand(.9,1.8),size:rand(size*.5,size),hue:hue+rand(-8,8),sat,lum,drag:.93,grow:size*.4}); } }
+function edgeSparks(vz,n,make){ if(frontPts.length && vz > .02 && vz < .98) for(let q=0;q<n;q++){ const p = frontPts[(Math.random()*frontPts.length)|0]; make(p[0],p[1]); } }
+function skyStrike(x,y,a){ lighter(() => { for(let k=0;k<3;k++) strokeBolt(bolt(x+rand(-140,140),0,x+rand(-25,25),y,16,36),`rgba(150,190,255,${a})`,6-k*2);
+  strokeBolt(bolt(x+rand(-30,30),0,x,y,16,22),`rgba(255,255,255,${a})`,2.5); glowC(x,y,150,'190,210,255',a*.7); }); }
+function beamStrength(e,d,vz,vt){ return (e < vt.start ? sstep(e/vt.start)*.85 : (1-sstep((vz-.88)/.12))*(.8+.2*Math.sin(e*40))) * clamp01((d-e)/.25); }
+function beam(B,a,stops){ if(a <= .01) return; const w = B.w*1.15, g = ctx.createLinearGradient(B.cx-w/2,0,B.cx+w/2,0);
+  stops.forEach(([p,c]) => g.addColorStop(p,c)); lighter(() => { ctx.globalAlpha = a; ctx.fillStyle = g; ctx.fillRect(B.cx-w/2,0,w,H); }); }
+let tpCount = 0;
+const RANGER = [['Red',0,100,52],['Blue',215,100,56],['Yellow',52,100,55],['Pink',325,100,66],['Green',125,90,50],['White',210,20,86]];
+const MATRIX = 'ｱｲｳｴｵｶｷｸｹｺｻｼｽｾｿﾀﾁﾂﾃﾄﾅﾆﾇﾈﾉﾊﾋﾌﾍﾎﾏﾐﾑﾒﾓﾔﾕﾖﾗﾘﾙﾚﾛﾜﾝ0123456789';
+
+function drawHammer(x,y,rot,s){
+  ctx.save(); ctx.translate(x,y); ctx.rotate(rot);
+  ctx.fillStyle = '#5a3a20'; ctx.fillRect(-s*.05,-s*.15,s*.1,s*1.2);
+  ctx.fillStyle = '#2a1a0c'; for(let i=0;i<6;i++) ctx.fillRect(-s*.05,s*.35+i*s*.1,s*.1,s*.03);
+  const g = ctx.createLinearGradient(0,-s*.5,0,-s*.05); g.addColorStop(0,'#d7dde6'); g.addColorStop(.5,'#8b95a3'); g.addColorStop(1,'#4e5663');
+  ctx.fillStyle = g; ctx.strokeStyle = '#222a35'; ctx.lineWidth = s*.03; ctx.beginPath(); ctx.rect(-s*.4,-s*.5,s*.8,s*.45); ctx.fill(); ctx.stroke();
+  ctx.fillStyle = '#ffffff33'; ctx.fillRect(-s*.37,-s*.47,s*.74,s*.07); ctx.restore();
+}
+function drawLog(B,e,a){
+  const L = B.h*.8, Wd = Math.max(70,B.w*.32), cx = B.cx, bot = B.y1-8, top = bot-L, wob = Math.sin(e*16)*.06*Math.exp(-e*3.5);
+  ctx.save(); ctx.globalAlpha = a; ctx.translate(cx,bot); ctx.rotate(wob); ctx.translate(-cx,-bot);
+  ctx.fillStyle = 'rgba(0,0,0,.35)'; ctx.beginPath(); ctx.ellipse(cx,bot,Wd*.7,Wd*.16,0,0,7); ctx.fill();
+  const g = ctx.createLinearGradient(cx-Wd/2,0,cx+Wd/2,0); g.addColorStop(0,'#3d2410'); g.addColorStop(.35,'#8a5a2e'); g.addColorStop(.65,'#6e4521'); g.addColorStop(1,'#33200f');
+  ctx.fillStyle = g; ctx.fillRect(cx-Wd/2,top,Wd,L); ctx.beginPath(); ctx.ellipse(cx,bot,Wd/2,Wd*.12,0,0,7); ctx.fill();
+  ctx.strokeStyle = '#2a170a'; ctx.lineWidth = 2; for(let i=0;i<7;i++){ const x = cx-Wd/2+Wd*(i+.5)/7; ctx.beginPath(); ctx.moveTo(x,top+8); for(let y=top+8;y<bot;y+=28) ctx.lineTo(x+Math.sin(y*.05+i)*3,y); ctx.stroke(); }
+  ctx.fillStyle = '#c99a5e'; ctx.beginPath(); ctx.ellipse(cx,top,Wd/2,Wd*.12,0,0,7); ctx.fill();
+  ctx.strokeStyle = '#8a5a2e'; ctx.lineWidth = 1.5; for(let r=.8;r>.1;r-=.2){ ctx.beginPath(); ctx.ellipse(cx,top,Wd/2*r,Wd*.12*r,0,0,7); ctx.stroke(); }
+  ctx.fillStyle = '#d9c28f'; ctx.fillRect(cx-Wd/2-3,top+L*.38,Wd+6,Wd*.14); ctx.strokeStyle = '#7a643a'; for(let i=0;i<5;i++){ ctx.beginPath(); ctx.moveTo(cx-Wd/2+i*Wd/4,top+L*.38); ctx.lineTo(cx-Wd/2+i*Wd/4+8,top+L*.38+Wd*.14); ctx.stroke(); }
+  ctx.restore();
+}
+function drawKunai(x,y,s){ ctx.save(); ctx.translate(x,y); ctx.fillStyle = '#c9d2dc'; ctx.strokeStyle = '#1b222b'; ctx.lineWidth = 2;
+  ctx.beginPath(); ctx.moveTo(s,0); ctx.lineTo(s*.25,-s*.2); ctx.lineTo(-s*.25,-s*.07); ctx.lineTo(-s*.25,s*.07); ctx.lineTo(s*.25,s*.2); ctx.closePath(); ctx.fill(); ctx.stroke();
+  ctx.fillStyle = '#2a2f38'; ctx.fillRect(-s*.62,-s*.06,s*.37,s*.12); ctx.beginPath(); ctx.arc(-s*.75,0,s*.14,0,7); ctx.lineWidth = s*.05; ctx.stroke(); ctx.restore(); }
+let bgC = null;
+function bgImage(){                                                                                        // the learned background without you in it
+  if(!bgC) bgC = mk(W,H);
+  const c = bgC.getContext('2d'); c.globalCompositeOperation = 'source-over'; c.fillStyle = '#0b0d12'; c.fillRect(0,0,W,H);
+  c.drawImage(tinyC,0,0,W,H); c.drawImage(plateC,0,0,W,H); c.fillStyle = 'rgba(0,0,0,.45)'; c.fillRect(0,0,W,H); return bgC;
+}
+
+const TPS = {
+  instant: {name:'Instant Transmission', jp:'瞬間移動', color:'#ffd84a', dur:2.7, style:'instant', edge:[255,225,90], vt:{start:.6,up:.3,down:.3},
+    draw(j,e,d,dt,vz,rising,B){
+      const ch = sstep(e/.6)*(1-sstep((e-.9)/.3));
+      if(ch > .01){ glowC(B.cx,B.cy,Math.max(B.w,B.h)*.8,'255,210,60',.5*ch);
+        for(let q=0;q<4;q++) spawn({x:rand(B.x0,B.x1),y:rand(B.cy,B.y1),vx:rand(-30,30),vy:rand(-420,-180),life:rand(.5,.9),size:rand(6,14),hue:rand(42,55),lum:60,drag:.97});
+        if(Math.random() < .6) lighter(() => strokeBolt(bolt(rand(B.x0,B.x1),B.y1,rand(B.x0,B.x1),B.y0,8,14),'rgba(190,230,255,.9)',2.5)); }
+      once(j,'go',e >= .6,() => { flash = 1; addShake(14,.35); for(let i=0;i<3;i++) rings.push({x:B.cx,y:B.cy,r:30+i*30,age:-i*.07,hue:48}); });
+      if(e > .6 && e < 1) speedLines(B.cx,B.cy,(1-(e-.6)/.4)*.9,'255,235,160',30);
+      edgeSparks(vz,3,(x,y) => spawn({x,y,vx:rand(-80,80),vy:rand(-260,-60),life:rand(.4,.9),size:rand(5,11),hue:rand(45,58),drag:.96}));
+      once(j,'back',e >= d-.32,() => { flash = .8; addShake(10,.3); for(let i=0;i<3;i++) rings.push({x:B.cx,y:B.cy,r:30+i*30,age:-i*.07,hue:48}); });
+      if(e > d-.4) speedLines(B.cx,B.cy,.8*(1-(d-e)/.4),'255,235,160',26);
+    }},
+  ranger: {name:'Ranger Teleport', jp:'テレポート', color:'#ff5a5a', dur:3.6, style:'down', edge:[255,255,255], vt:{start:.7,up:1.0,down:1.0},
+    draw(j,e,d,dt,vz,rising,B,vt){
+      const [nm,h,s,l] = RANGER[j.rc], bs = beamStrength(e,d,vz,vt), col = `hsla(${h},${s}%,${l}%,`;
+      beam(B,bs,[[0,col+'0)'],[.2,col+'.55)'],[.5,'rgba(255,255,255,.95)'],[.8,col+'.55)'],[1,col+'0)']]);
+      if(bs > .05){ const sy = B.y0 + B.h*clamp01(vz*1.15); lighter(() => { ctx.strokeStyle = `hsla(${h},${s}%,${Math.min(92,l+25)}%,${bs})`; ctx.lineWidth = 5; ctx.beginPath(); ctx.ellipse(B.cx,sy,B.w*.62,16,0,0,7); ctx.stroke(); glowC(B.cx,sy,B.w*.7,`255,255,255`,.25*bs); });
+        for(let q=0;q<3;q++) spawn({x:B.cx+rand(-B.w*.55,B.w*.55),y:B.y0+B.h*rand(0,1),vx:rand(-20,20),vy:rand(-380,-160),life:rand(.5,1.1),size:rand(4,9),hue:h,sat:s,lum:Math.min(85,l+20),drag:.98}); }
+      edgeSparks(vz,3,(x,y) => spawn({x,y,vx:rand(-60,60),vy:rand(-340,-120),life:rand(.5,1),size:rand(4,9),hue:h,sat:s,lum:75,drag:.97}));
+      once(j,'go',e >= vt.start,() => { flash = .6; addShake(7,.3); });
+      once(j,'back',e >= d-vt.down,() => { flash = .5; });
+    }},
+  kawarimi: {name:'Kawarimi no Jutsu', jp:'変わり身の術', color:'#e8e2d0', dur:3.2, style:'instant', edge:[255,255,255], vt:{start:.4,up:.14,down:.2},
+    draw(j,e,d,dt,vz,rising,B,vt){
+      once(j,'go',e >= vt.start,() => { smokePuff(B.cx,B.cy,34,40,10,88,110,380); smokePuff(B.cx,B.cy,14,0,0,96,70,160); flash = .55; addShake(9,.3); });
+      const la = clamp01((e-vt.start)/.08)*clamp01((d-.12-e)/.1);
+      if(la > 0) drawLog(B,Math.max(0,e-vt.start),la);
+      if(e > vt.start && e < vt.start+.7 && Math.random() < .5) spawn({x:B.cx+rand(-B.w*.4,B.w*.4),y:rand(B.y0+B.h*.3,B.y1),vx:rand(-80,80),vy:rand(-140,-30),life:rand(.7,1.3),size:rand(40,80),hue:40,sat:8,lum:80,drag:.95,grow:30});
+      once(j,'back',e >= d-.32,() => { smokePuff(B.cx,B.cy,34,40,10,88,110,380); flash = .5; addShake(7,.25); });
+    }},
+  kamui: {name:'Kamui', jp:'神威', color:'#c070ff', dur:6.0, style:'radial', edge:[190,70,255], vt:{start:.5,up:2.0,down:2.0},
+    draw(j,e,d,dt,vz,rising,B){
+      const vs = Math.pow(Math.max(0,Math.sin(Math.PI*clamp01(e/d))),.6), R = (70+Math.max(B.w,B.h)*.48)*vs, cx = B.cx, cy = B.cy;
+      if(R > 8){
+        const bg = plateTicks >= 3 ? bgImage() : null;
+        for(let k=0;k<7;k++){ const r = R*(1-k/7); ctx.save(); ctx.beginPath(); ctx.arc(cx,cy,r,0,7); ctx.clip(); ctx.translate(cx,cy); ctx.rotate(e*(.8+k*.35)*(k%2 ? -1 : 1) + k*.4); ctx.scale(1+k*.1,1+k*.1);
+          if(bg) ctx.drawImage(bg,-cx,-cy,W,H); else { ctx.fillStyle = '#10051c'; ctx.fillRect(-W,-H,W*2,H*2); } ctx.fillStyle = `rgba(30,0,50,${.12+k*.05})`; ctx.fillRect(-W,-H,W*2,H*2); ctx.restore(); }
+        ctx.save(); ctx.lineCap = 'round'; for(let arm=0;arm<4;arm++){ ctx.beginPath(); for(let t=0;t<=1;t+=.02){ const a = arm*Math.PI/2 + e*3.2 + t*7, r = R*(1-t*.97); const x = cx+Math.cos(a)*r, y = cy+Math.sin(a)*r*.96; t ? ctx.lineTo(x,y) : ctx.moveTo(x,y); }
+          ctx.strokeStyle = 'rgba(8,0,18,.8)'; ctx.lineWidth = 9; ctx.stroke(); ctx.strokeStyle = `rgba(200,120,255,${.5*vs})`; ctx.lineWidth = 2; ctx.stroke(); } ctx.restore();
+        const g = ctx.createRadialGradient(cx,cy,0,cx,cy,R*.3); g.addColorStop(0,'rgba(0,0,0,1)'); g.addColorStop(1,'rgba(0,0,0,0)'); ctx.fillStyle = g; ctx.beginPath(); ctx.arc(cx,cy,R*.3,0,7); ctx.fill();
+        lighter(() => { ctx.strokeStyle = `rgba(190,90,255,${.7*vs})`; ctx.lineWidth = 6; ctx.shadowColor = '#b050ff'; ctx.shadowBlur = 30; ctx.beginPath(); ctx.arc(cx,cy,R,0,7); ctx.stroke(); });
+      }
+      edgeSparks(vz,3,(x,y) => { const dx = cx-x, dy = cy-y, l = Math.hypot(dx,dy)+1; spawn({x,y,vx:dx/l*260-dy/l*220,vy:dy/l*260+dx/l*220,life:rand(.5,.9),size:rand(4,9),hue:rand(270,300),drag:.97}); });
+      once(j,'go',e >= .5,() => addShake(6,.5));
+    }},
+  bamf: {name:'BAMF!', jp:'バンフ！', color:'#b070ff', dur:3.0, style:'instant', edge:[160,90,255], vt:{start:.3,up:.12,down:.15},
+    draw(j,e,d,dt,vz,rising,B,vt){
+      const puff = () => { smokePuff(B.cx,B.cy,26,268,75,36,120,420); smokePuff(B.cx,B.cy,16,200,70,40,90,300);
+        for(let q=0;q<36;q++){ const a = rand(0,6.283), v = rand(80,380); spawn({x:B.cx,y:B.cy,vx:Math.cos(a)*v,vy:Math.sin(a)*v-80,ay:-40,life:rand(.7,1.5),size:rand(3,7),hue:rand(18,38),lum:58,drag:.95}); } };
+      once(j,'go',e >= vt.start,() => { puff(); flash = .8; addShake(16,.4); j.star = Array.from({length:22},(_,i) => i%2 ? rand(.45,.6) : rand(.9,1.15)); });
+      const t = e - vt.start;
+      if(j.star && t > 0 && t < .85){ const k = Math.min(1,t/.12)*(t > .6 ? (.85-t)/.25 : 1), R = Math.max(B.w,B.h)*.5*k;
+        ctx.save(); ctx.translate(B.cx,B.cy); ctx.beginPath(); j.star.forEach((r,i) => { const a = i/j.star.length*Math.PI*2; const x = Math.cos(a)*R*r, y = Math.sin(a)*R*r; i ? ctx.lineTo(x,y) : ctx.moveTo(x,y); }); ctx.closePath();
+        ctx.fillStyle = `rgba(255,170,30,${.85*k})`; ctx.fill(); ctx.lineWidth = 6; ctx.strokeStyle = `rgba(110,30,150,${k})`; ctx.stroke(); ctx.restore();
+        drawText('BAMF!',B.cx,B.cy,Math.max(70,Math.min(B.w,B.h)*.45)*(1+.25*Math.exp(-t*8)),'#fff3a0',k); }
+      once(j,'back',e >= d-.2,() => { puff(); flash = .6; addShake(10,.3); });
+    }},
+  hiraishin: {name:'Hiraishin no Jutsu', jp:'飛雷神の術', color:'#ffe14a', dur:2.6, style:'sweepR', edge:[255,235,70], vt:{start:.32,up:.3,down:.35},
+    draw(j,e,d,dt,vz,rising,B,vt){
+      if(e < vt.start){ const k = e/vt.start; drawKunai(-120+(B.cx-30+120)*k*k, B.cy-40+Math.sin(k*3)*8, 70); lighter(() => { const g = ctx.createLinearGradient(-120,0,-120+(B.cx+90)*k*k,0); g.addColorStop(0,'rgba(255,225,60,0)'); g.addColorStop(1,'rgba(255,225,60,.8)'); ctx.fillStyle = g; ctx.fillRect(-120,B.cy-48,(B.cx+90)*k*k,16); }); }
+      once(j,'go',e >= vt.start,() => { flash = 1; addShake(15,.35); j.kx = B.cx; });
+      if(e >= vt.start && e < vt.start+.5){ const a = 1-(e-vt.start)/.5; lighter(() => { for(let k=0;k<4;k++) strokeBolt(bolt(-40,B.cy+rand(-40,40),W+40,B.cy+rand(-60,60),22,38),`rgba(255,235,90,${a})`,4-k*.8); glowC(B.cx,B.cy,Math.max(B.w,B.h),'255,220,50',.35*a); }); hLines(a*.9,'255,235,120',22); }
+      if(j.kx !== undefined && e < d-.4) { ctx.save(); ctx.translate(j.kx,B.cy-30); drawText('飛雷神',0,0,36,'#ffe14a',.5*clamp01(1-(e-vt.start)/2)); ctx.restore(); }
+      edgeSparks(vz,4,(x,y) => spawn({x,y,vx:rand(200,700),vy:rand(-60,60),life:rand(.3,.6),size:rand(4,8),hue:rand(48,58),drag:.95}));
+      once(j,'back',e >= d-vt.down,() => { flash = .7; addShake(9,.3); });
+      if(e >= d-vt.down && e < d-vt.down+.3){ const a = 1-(e-(d-vt.down))/.3; lighter(() => { for(let k=0;k<3;k++) strokeBolt(bolt(W+40,B.cy+rand(-50,50),-40,B.cy+rand(-50,50),22,38),`rgba(255,235,90,${a})`,4-k); }); hLines(a*.8,'255,235,120',18); }
+    }},
+  slingring: {name:'Sling Ring', jp:'スリング・リング', color:'#ff9a2a', dur:4.4, style:'radial', edge:[255,150,30], vt:{start:.7,up:.9,down:.9},
+    draw(j,e,d,dt,vz,rising,B,vt){
+      const open = Math.max(pulse(e,0,.55,vt.start+vt.up+.2,vt.start+vt.up+.7), pulse(e,d-vt.down-.7,d-vt.down-.15,d-.5,d)), R = Math.max(B.w,B.h)*.58*open, cx = B.cx, cy = B.cy;
+      if(R > 6){
+        const g = ctx.createRadialGradient(cx,cy,R*.1,cx,cy,R); g.addColorStop(0,`rgba(10,4,0,${.9*open})`); g.addColorStop(.85,`rgba(40,14,0,${.7*open})`); g.addColorStop(1,'rgba(60,20,0,0)'); ctx.fillStyle = g; ctx.beginPath(); ctx.arc(cx,cy,R,0,7); ctx.fill();
+        lighter(() => { ctx.shadowColor = '#ff8a1a'; ctx.shadowBlur = 28; ctx.strokeStyle = `rgba(255,170,50,${open})`; ctx.lineWidth = 7; ctx.beginPath(); ctx.arc(cx,cy,R,0,7); ctx.stroke(); ctx.lineWidth = 2.5; ctx.strokeStyle = `rgba(255,230,160,${open})`; ctx.beginPath(); ctx.arc(cx,cy,R*.82,0,7); ctx.stroke();
+          ctx.lineWidth = 2; for(let m=0;m<2;m++){ ctx.beginPath(); for(let i=0;i<=6;i++){ const a = e*(m ? -1.1 : 1.3) + i*Math.PI/3*(m ? 1 : 2)*(1) ; const x = cx+Math.cos(a)*R*.78, y = cy+Math.sin(a)*R*.78; i ? ctx.lineTo(x,y) : ctx.moveTo(x,y); } ctx.strokeStyle = `rgba(255,190,80,${.8*open})`; ctx.stroke(); } });
+        for(let q=0;q<7;q++){ const a = rand(0,6.283), v = rand(150,520); spawn({x:cx+Math.cos(a)*R,y:cy+Math.sin(a)*R,vx:Math.cos(a+1.4)*v*.6+Math.cos(a)*v*.5,vy:Math.sin(a+1.4)*v*.6+Math.sin(a)*v*.5,ay:240,life:rand(.4,.9),size:rand(3,7),hue:rand(22,40),lum:58,drag:.97}); }
+      }
+      edgeSparks(vz,3,(x,y) => spawn({x,y,vx:(cx-x)*1.6,vy:(cy-y)*1.6,life:rand(.4,.7),size:rand(4,8),hue:rand(25,40),drag:.96}));
+      once(j,'go',e >= .55,() => addShake(6,.3)); once(j,'back',e >= d-vt.down-.4,() => { flash = .3; });
+    }},
+  shunshin: {name:'Shunshin no Jutsu', jp:'瞬身の術', color:'#a8e08a', dur:2.7, style:'noise', edge:[210,255,200], vt:{start:.28,up:.5,down:.55},
+    draw(j,e,d,dt,vz,rising,B,vt){
+      const leaves = n => { for(let q=0;q<n;q++){ const x = rand(B.x0-60,B.x1+60), y = rand(B.y0,B.y1), dx = x-B.cx, dy = y-B.cy, l = Math.hypot(dx,dy)+1, v = rand(380,820);
+        spawn({x,y,vx:-dy/l*v+dx/l*160,vy:dx/l*v+dy/l*160-60,life:rand(.7,1.4),size:rand(9,17),shape:'rect',rot:rand(0,6),vr:rand(-12,12),hue:rand(75,135),sat:55,lum:40,drag:.97}); } };
+      if(vz > .01 && vz < .99) leaves(9); if(e > vt.start-.15 && e < vt.start+.1) leaves(14);
+      once(j,'go',e >= vt.start,() => { smokePuff(B.cx,B.cy,22,0,0,92,100,320); flash = .45; addShake(6,.25); });
+      if(e > vt.start && e < vt.start+.5) hLines(.6*(1-(e-vt.start)/.5),'220,255,220',14);
+      once(j,'back',e >= d-vt.down,() => { smokePuff(B.cx,B.cy,22,0,0,92,100,320); flash = .4; });
+      if(vz > .97 && Math.random() < .4) leaves(2);
+    }},
+  apparition: {name:'Apparition', jp:'姿現し', color:'#9aa0b8', dur:3.4, style:'spiral', edge:[150,150,185], vt:{start:.35,up:.6,down:.65},
+    draw(j,e,d,dt,vz,rising,B,vt){
+      const env = Math.max(pulse(e,0,vt.start+.15,vt.start+vt.up,vt.start+vt.up+.45), pulse(e,d-vt.down-.45,d-vt.down,d-.3,d)), Rm = Math.max(B.w,B.h)*.6*env;
+      if(env > .02){ ctx.save(); ctx.lineCap = 'round';
+        for(let r=0;r<6;r++){ let px = 0, py = 0; for(let i=0;i<=26;i++){ const t = i/26, a = e*(5+r*.3) + r*1.05 + t*5.8, rad = 14 + t*Rm, x = B.cx+Math.cos(a)*rad*.8, y = B.cy-B.h*.25*(1-t)+Math.sin(a)*rad*1.1 - (t-.5)*B.h*.4;
+            if(i){ ctx.lineWidth = (1-t)*22*env+2; ctx.strokeStyle = `rgba(14,14,22,${.8*env})`; ctx.beginPath(); ctx.moveTo(px,py); ctx.lineTo(x,y); ctx.stroke();
+              ctx.lineWidth = Math.max(1,(1-t)*3); ctx.strokeStyle = `rgba(200,205,230,${.22*env})`; ctx.stroke(); } px = x; py = y; } }
+        ctx.restore(); }
+      edgeSparks(vz,2,(x,y) => spawn({x,y,vx:rand(-120,120),vy:rand(-100,60),life:rand(.8,1.5),size:rand(26,50),dark:true,drag:.96}));
+      once(j,'go',e >= vt.start,() => { flash = .7; addShake(18,.35); }); once(j,'back',e >= d-vt.down,() => { flash = .6; addShake(12,.3); });
+    }},
+  mjolnir: {name:'Mjölnir', jp:'ミョルニル', color:'#9cc8ff', dur:4.2, style:'down', edge:j => null, vt:{start:.95,up:.9,down:.9},
+    draw(j,e,d,dt,vz,rising,B,vt){
+      if(e < .62){ const k = e/.62, x = B.cx + (1-k)*(W*.5), y = -80 + (B.y0+B.h*.25+80)*k*k; drawHammer(x,y,-k*12,B.h*.38); }
+      once(j,'strike',e >= .62,() => { flash = 1; addShake(22,.5); j.sk = e; });
+      if(j.sk !== undefined && e - j.sk < .45){ const a = 1-(e-j.sk)/.45; skyStrike(B.cx,B.y0+B.h*.3,a); }
+      const bs = beamStrength(e,d,vz,vt);
+      beam(B,bs,[[0,'rgba(255,60,60,0)'],[.12,'rgba(255,120,40,.6)'],[.3,'rgba(255,230,60,.7)'],[.45,'rgba(90,255,120,.7)'],[.6,'rgba(70,200,255,.7)'],[.78,'rgba(120,90,255,.7)'],[.9,'rgba(220,90,255,.6)'],[1,'rgba(220,90,255,0)']]);
+      if(bs > .05) for(let q=0;q<3;q++) spawn({x:B.cx+rand(-B.w*.55,B.w*.55),y:B.y0+B.h*rand(0,1),vx:rand(-20,20),vy:rand(-360,-140),life:rand(.5,1),size:rand(4,8),hue:rand(0,300),drag:.98});
+      if(Math.random() < .1 && bs > .1) skyStrike(B.cx+rand(-B.w,B.w),B.y1*.8,.7);
+      once(j,'back',e >= d-vt.down-.12,() => { flash = .9; addShake(16,.4); j.sk2 = e; });
+      if(j.sk2 !== undefined && e - j.sk2 < .4) skyStrike(B.cx,B.y0+B.h*.3,1-(e-j.sk2)/.4);
+    }},
+  speedforce: {name:'Speed Force', jp:'スピードフォース', color:'#ffd23a', dur:3.0, style:'sweepR', edge:[255,200,50], vt:{start:.55,up:.5,down:.5},
+    draw(j,e,d,dt,vz,rising,B,vt){
+      const act = Math.max(pulse(e,0,.3,vt.start+vt.up,vt.start+vt.up+.2), pulse(e,d-vt.down-.3,d-vt.down,d-.1,d));
+      if(act > .02){ lighter(() => { for(let k=0;k<6;k++){ const a1 = rand(0,6.283), a2 = a1+rand(.6,2); const rx = B.w*.62, ry = B.h*.58;
+          strokeBolt(bolt(B.cx+Math.cos(a1)*rx,B.cy+Math.sin(a1)*ry,B.cx+Math.cos(a2)*rx,B.cy+Math.sin(a2)*ry,9,24),k%2 ? `rgba(255,70,40,${act})` : `rgba(255,225,70,${act})`,k%2 ? 2 : 3.5); } glowC(B.cx,B.cy,Math.max(B.w,B.h)*.7,'255,190,40',.28*act); });
+        hLines(.6*act,'255,220,90',12); }
+      once(j,'go',e >= vt.start+.15,() => { flash = .8; addShake(12,.3); j.tr = e; });
+      if(j.tr !== undefined && e-j.tr < .5){ const a = 1-(e-j.tr)/.5; lighter(() => { for(let k=0;k<5;k++) strokeBolt(bolt(B.cx,B.cy+rand(-60,60),W+40,B.cy+rand(-90,90),24,40),k%2 ? `rgba(255,70,40,${a})` : `rgba(255,230,80,${a})`,5-k); }); }
+      once(j,'back',e >= d-vt.down,() => { flash = .6; j.tb = e; });
+      if(j.tb !== undefined && e-j.tb < .4){ const a = 1-(e-j.tb)/.4; lighter(() => { for(let k=0;k<5;k++) strokeBolt(bolt(-40,B.cy+rand(-80,80),B.cx,B.cy+rand(-40,40),24,40),k%2 ? `rgba(255,70,40,${a})` : `rgba(255,230,80,${a})`,5-k); }); }
+      edgeSparks(vz,4,(x,y) => spawn({x,y,vx:rand(300,900),vy:rand(-80,80),life:rand(.3,.6),size:rand(4,9),hue:rand(40,55),drag:.95}));
+    }},
+  jackout: {name:'Jack Out', jp:'ジャックアウト', color:'#4dff7a', dur:4.8, style:'down', edge:[70,255,110], vt:{start:.5,up:1.4,down:1.4},
+    draw(j,e,d,dt,vz,rising,B,vt){
+      const ca = Math.pow(Math.max(0,Math.sin(Math.PI*clamp01(e/d))),.7);
+      if(!j.cols) j.cols = Array.from({length:44},(_,i) => ({x:(i+.5)*W/44, y:rand(-H,H), v:rand(260,620), len:(8+Math.random()*10)|0}));
+      ctx.fillStyle = `rgba(0,35,8,${.38*ca})`; ctx.fillRect(0,0,W,H);
+      ctx.save(); ctx.translate(W,0); ctx.scale(-1,1); ctx.font = '20px "MS Gothic","Noto Sans JP","Yu Gothic",monospace'; ctx.textAlign = 'center'; ctx.textBaseline = 'middle'; ctx.shadowColor = '#3f6'; ctx.shadowBlur = 8;
+      const sd = (e*9)|0;
+      for(const c of j.cols){ c.y += c.v*dt; if(c.y - c.len*22 > H) c.y = -rand(0,300);
+        const near = Math.abs(c.x-B.cx) < B.w*.7 ? 1.6 : 1;
+        for(let k=0;k<c.len;k++){ const y = c.y - k*22; if(y < -20 || y > H+20) continue; const ch = MATRIX[((k*7 + (c.x|0) + (k < 3 ? sd : sd>>2)) % MATRIX.length + MATRIX.length) % MATRIX.length];
+          ctx.fillStyle = k === 0 ? `rgba(220,255,230,${ca})` : `rgba(60,255,110,${Math.min(1,ca*near*(1-k/c.len))})`; ctx.fillText(ch,W-c.x,y); } }
+      ctx.restore();
+      edgeSparks(vz,5,(x,y) => spawn({x,y,vx:rand(-30,30),vy:rand(60,260),life:rand(.5,1.1),size:rand(5,10),hue:rand(115,140),lum:55,drag:.98}));
+      once(j,'go',e >= vt.start,() => addShake(5,.4)); once(j,'back',e >= d-.25,() => { flash = .4; });
+    }},
+};
+function drawTeleport(j,e,d,dt){
+  const T = TPS[j.id]; if(!T) return;
+  const vz = vanishAmount(e,d,j.vt), rising = vz > j.lastV; j.lastV = vz; updateBox();
+  T.draw(j,e,d,dt,vz,rising,tpBox,j.vt);
+}
+function startTeleport(id){
+  if(id === 'crows'){ const c = COMBOS.find(x => x.type === 'crows'); if(c) startJutsu(c); return; }
+  const T = TPS[id]; if(!T) return;
+  for(let i=jutsus.length-1;i>=0;i--) if(jutsus[i].vanish) jutsus.splice(i,1);
+  const edge = typeof T.edge === 'function' ? (x,y) => hsv2rgb(clamp01((y-dissBox.y0)/dissBox.h)*.85) : T.edge;
+  const j = {type:'tp', id, t0:frameNow, dur:T.dur, vanish:true, vt:T.vt, dstyle:{fn:DS[T.style], edge}, lastV:0, x:W/2, y:H/2, size:140, sx:W/2, sy:H/2};
+  if(id === 'ranger') j.rc = tpCount++ % RANGER.length;
+  jutsus.push(j);
+  banner = {text:T.jp, sub:T.name + (id === 'ranger' ? ' – ' + RANGER[j.rc][0] : ''), color:id === 'ranger' ? `hsl(${RANGER[j.rc][1]},${RANGER[j.rc][2]}%,${Math.max(55,RANGER[j.rc][3])}%)` : T.color, t0:frameNow, dur:2400};
+}
+const tpSel = document.getElementById('tpsel');
+if(tpSel){
+  tpSel.innerHTML = '<option value="crows">Karasu Bunshin (crows)</option>' + Object.entries(TPS).map(([k,T]) => `<option value="${k}">${T.name}</option>`).join('');
+  tpSel.value = localStorage.getItem('tpsel') || 'crows'; if(tpSel.value !== (localStorage.getItem('tpsel') || 'crows')) tpSel.value = 'crows';
+  tpSel.onchange = () => localStorage.setItem('tpsel', tpSel.value);
+  document.getElementById('tpgo').onclick = () => startTeleport(tpSel.value);
+  addEventListener('keydown', e => { if((e.key === 't' || e.key === 'T') && !e.ctrlKey && !e.metaKey && !e.altKey && document.activeElement?.tagName !== 'SELECT') startTeleport(tpSel.value); });
+}
+
 function drawJutsus(dt, now){
   const alive = lastHand && now-lastHand.t < 600;
   for(let ji=jutsus.length-1; ji>=0; ji--){
@@ -1058,6 +1307,7 @@ function drawJutsus(dt, now){
       }
     }
 
+    else if(j.type==='tp'){ drawTeleport(j,e,d,dt); }
     else if(j.type==='crows'){
       const org = personCenter || [j.sx, j.sy], vz = vanishAmount(e, d), rising = vz > j.lastV; j.lastV = vz; j.org = org;
       const env = Math.max(0, Math.min(1, e/.8, (d-e)/1.2));
@@ -1212,11 +1462,12 @@ function frameInner(){
   hud.textContent = seen.length ? seen.join('  +  ') : 'Show a hand sign';
 
   updateParticles(dt);
-  const vj = jutsus.find(x => x.type === 'crows');
-  drawCover(vj ? vanishAmount(Math.max(0,(now-vj.t0)/1000), vj.dur) : 0);   // hide the person behind the learned background
-  const gAmt = vj ? Math.max(0, Math.min(1, (now-vj.t0)/800, (vj.dur*1000-(now-vj.t0))/1200)) : 0, gKey = Math.round(gAmt*50);
+  const vj = jutsus.find(x => x.vanish), vcrows = vj && vj.type === 'crows';
+  dissStyle = vj ? vj.dstyle : DISS_DEFAULT;
+  drawCover(vj ? vanishAmount(Math.max(0,(now-vj.t0)/1000), vj.dur, vj.vt) : 0);   // hide the person behind the learned background
+  const gAmt = vcrows ? Math.max(0, Math.min(1, (now-vj.t0)/800, (vj.dur*1000-(now-vj.t0))/1200)) : 0, gKey = Math.round(gAmt*50);
   if(gKey !== lastGrade){ lastGrade = gKey; stageEl.style.filter = gKey ? `saturate(${(1-.5*gKey/50).toFixed(2)}) contrast(${(1+.15*gKey/50).toFixed(2)})` : ''; }   // cinematic grade on video + cover alike
-  if(!vj && keyVid && !keyVid.paused) keyVid.pause();
+  if(!vcrows && keyVid && !keyVid.paused) keyVid.pause();
   drawJutsus(dt, now);
   drawRings(dt);
   drawTrails();
@@ -1285,7 +1536,7 @@ document.getElementById('go').onclick = async () => {
   hud.textContent = 'Starting…';
   try { await init(); } catch(e){ hud.textContent = 'Error: ' + e.message; console.error(e); }
 };
-window.fx = {crowBuildAll(){ while(!crowReady) buildCrowChunk(1000); }, crowSheet(frames, views, cell){ const c = mk(frames.length*cell, views.length*cell), x = c.getContext('2d'); x.fillStyle='#4b5d73'; x.fillRect(0,0,c.width,c.height); frames.forEach((f,i)=>views.forEach((v,j)=>x.drawImage(crowAtlas, f*CROW.CELL, v*CROW.CELL, CROW.CELL, CROW.CELL, i*cell, j*cell, cell, cell))); return c.toDataURL('image/png'); }, segStats(){ return {ready:!!segmenter, test:!!(segmenter&&segmenter.test), masks:maskCount, plateTicks}; }, loadKeyBlob(b,m){ if(m!==undefined) keyMode = m; return setKeyClip(b,false); }, resetPlate(){ plateCtx.clearRect(0,0,640,360); tinyCtx.clearRect(0,0,64,36); plateTicks=0; }, testPerson(cx,cy,rx,ry){ segmenter = {test:true}; maskCtx.clearRect(0,0,SW,SH); maskCtx.fillStyle='#000'; maskCtx.beginPath(); maskCtx.ellipse(cx/4,cy/4,rx/4,ry/4,0,0,7); maskCtx.fill(); personPts=[]; for(let i=0;i<800;i++){ const a=Math.random()*6.28, r=Math.sqrt(Math.random()); personPts.push([cx+Math.cos(a)*rx*r, cy+Math.sin(a)*ry*r]); } personCenter=[cx,cy]; for(let y=0;y<LH;y++) for(let x=0;x<LW;x++){ const px=(x+.5)*8, py=(y+.5)*8, inside=((px-cx)/rx)**2+((py-cy)/ry)**2<=1; personLow[y*LW+x]=inside?1:0; personDil[y*LW+x]=inside?1:0; } }, jutsuAge(){ return jutsus[0] ? (performance.now()-jutsus[0].t0)/1000 : -1; }, holdHand(x,y,size){ setInterval(()=>{ lastHand = {x,y,size,t:performance.now()}; },30); }, startJutsu, COMBOS, jutsus, spawn, testBlast(){ charge = {t:2.5,size0:100,lost:0,x:W/2,y:H/2}; fireBlast(); }};
+window.fx = {crowBuildAll(){ while(!crowReady) buildCrowChunk(1000); }, crowSheet(frames, views, cell){ const c = mk(frames.length*cell, views.length*cell), x = c.getContext('2d'); x.fillStyle='#4b5d73'; x.fillRect(0,0,c.width,c.height); frames.forEach((f,i)=>views.forEach((v,j)=>x.drawImage(crowAtlas, f*CROW.CELL, v*CROW.CELL, CROW.CELL, CROW.CELL, i*cell, j*cell, cell, cell))); return c.toDataURL('image/png'); }, segStats(){ return {ready:!!segmenter, test:!!(segmenter&&segmenter.test), masks:maskCount, plateTicks}; }, loadKeyBlob(b,m){ if(m!==undefined) keyMode = m; return setKeyClip(b,false); }, resetPlate(){ plateCtx.clearRect(0,0,640,360); tinyCtx.clearRect(0,0,64,36); plateTicks=0; }, testPerson(cx,cy,rx,ry){ segmenter = {test:true}; maskCtx.clearRect(0,0,SW,SH); maskCtx.fillStyle='#000'; maskCtx.beginPath(); maskCtx.ellipse(cx/4,cy/4,rx/4,ry/4,0,0,7); maskCtx.fill(); personPts=[]; for(let i=0;i<800;i++){ const a=Math.random()*6.28, r=Math.sqrt(Math.random()); personPts.push([cx+Math.cos(a)*rx*r, cy+Math.sin(a)*ry*r]); } personCenter=[cx,cy]; for(let y=0;y<LH;y++) for(let x=0;x<LW;x++){ const px=(x+.5)*8, py=(y+.5)*8, inside=((px-cx)/rx)**2+((py-cy)/ry)**2<=1; personLow[y*LW+x]=inside?1:0; personDil[y*LW+x]=inside?1:0; } }, jutsuAge(){ return jutsus[0] ? (performance.now()-jutsus[0].t0)/1000 : -1; }, holdHand(x,y,size){ setInterval(()=>{ lastHand = {x,y,size,t:performance.now()}; },30); }, startJutsu, startTeleport, TPS, COMBOS, jutsus, spawn, testBlast(){ charge = {t:2.5,size0:100,lost:0,x:W/2,y:H/2}; fireBlast(); }};
 </script>
 </body>
 </html>
