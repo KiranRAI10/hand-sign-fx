@@ -12,6 +12,8 @@
   video{object-fit:fill;filter:brightness(.55)}
   #hud{position:absolute;left:12px;top:12px;font-size:14px;line-height:1.5;text-shadow:0 1px 4px #000;z-index:5}
   #seq{position:absolute;left:12px;bottom:12px;z-index:5;font-size:34px;display:flex;gap:8px;align-items:center;text-shadow:0 2px 6px #000}
+  #tools{position:absolute;right:12px;bottom:12px;z-index:6;display:flex;gap:6px;align-items:center;font-size:12px;text-shadow:0 1px 3px #000}
+  #tools .btn,#tools button,#tools select{background:#000a;color:#fff;border:1px solid #fff4;border-radius:8px;padding:5px 9px;font:inherit;cursor:pointer}
   #seq small{font-size:14px;opacity:.85;margin-left:6px}
   #seq em{font-size:14px;opacity:.6;font-style:normal}
   #legend{position:absolute;right:12px;top:12px;font-size:12px;line-height:1.55;text-align:right;text-shadow:0 1px 4px #000;z-index:5;opacity:.85}
@@ -25,6 +27,16 @@
   <canvas id="fx" width="1280" height="720"></canvas>
   <div id="hud">Loading…</div>
   <div id="seq"><em>sign a combo…</em></div>
+  <div id="tools">
+    <span id="keystate"></span>
+    <label class="btn" title="Optional: play your own green-screen crow clip during the Itachi technique. Use only clips you are licensed to use (e.g. CC0).">🐦 Crow clip
+      <input id="keyfile" type="file" accept="video/*" hidden></label>
+    <select id="keymode" title="How the clip's background is removed">
+      <option value="0">Green screen</option><option value="1">Blue screen</option>
+      <option value="2">Dark on white</option><option value="3">Bright on black</option></select>
+    <button id="keyclear" title="Remove clip">✕</button>
+    <button id="mute" title="Mute (M)">🔊</button>
+  </div>
   <div id="legend">
     <b>Single signs</b><br>
     ✋ burst · ✊ fire · ✌️ lightning · ☝️ trail<br>
@@ -290,6 +302,46 @@ function buildFill(){
   for(let i=0;i<N;i++){ o[i*4] = A[i*3]; o[i*4+1] = A[i*3+1]; o[i*4+2] = A[i*3+2]; o[i*4+3] = 255; }
   tinyCtx.putImageData(fillImg,0,0);
 }
+
+// Low-res person masks + turbulent noise drive a ragged "dissolve" instead of a flat fade.
+const LW = 160, LH = 90;
+const personLow = new Float32Array(LW*LH), personDil = new Float32Array(LW*LH);
+const noiseLow = (() => {
+  const out = new Float32Array(LW*LH); let amp = 1, tot = 0;
+  for(const [gx,gy] of [[5,3],[10,6],[20,12],[40,23]]){
+    const g = Array.from({length:(gx+1)*(gy+1)}, Math.random);
+    for(let y=0;y<LH;y++) for(let x=0;x<LW;x++){
+      const fx = x/(LW-1)*gx, fy = y/(LH-1)*gy, x0 = Math.floor(fx), y0 = Math.floor(fy), x1 = Math.min(gx,x0+1), y1 = Math.min(gy,y0+1), tx = fx-x0, ty = fy-y0;
+      const a = g[y0*(gx+1)+x0], b = g[y0*(gx+1)+x1], c = g[y1*(gx+1)+x0], d = g[y1*(gx+1)+x1];
+      out[y*LW+x] += amp*((a*(1-tx)+b*tx)*(1-ty) + (c*(1-tx)+d*tx)*ty);
+    }
+    tot += amp; amp *= .55;
+  }
+  let mn = 1e9, mx = -1e9; for(let i=0;i<out.length;i++){ out[i] /= tot; mn = Math.min(mn,out[i]); mx = Math.max(mx,out[i]); }
+  for(let i=0;i<out.length;i++) out[i] = (out[i]-mn)/(mx-mn);
+  return out;
+})();
+const dissC = mk(LW,LH), dissCtx = dissC.getContext('2d'), dissImg = dissCtx.createImageData(LW,LH);
+const edgeC = mk(LW,LH), edgeCtx = edgeC.getContext('2d'), edgeImg = edgeCtx.createImageData(LW,LH);
+const dissUp = mk(320,180), dissUpCtx = dissUp.getContext('2d'), edgeUp = mk(320,180), edgeUpCtx = edgeUp.getContext('2d');
+let frontPts = [];                                   // points along the dissolving edge: crows and smoke are born here
+
+function buildDissolve(progress){
+  const dd = dissImg.data, ed = edgeImg.data, prog = progress*1.32; frontPts = [];
+  for(let i=0;i<LW*LH;i++){
+    const pv = personDil[i], p = pv < .3 ? 0 : pv > .6 ? 1 : (pv-.3)/.3;
+    if(p <= 0){ dd[i*4+3] = 0; ed[i*4+3] = 0; continue; }
+    const y = (i/LW)|0, thr = noiseLow[i]*.8 + (y/LH)*.2;        // bottom of the body goes first, ragged
+    const f = prog - thr;                                         // > 0 means already turned to crows
+    dd[i*4+3] = Math.round(255*p*(f <= 0 ? 0 : f >= .08 ? 1 : f/.08));
+    const band = f > -.05 && f < .2 ? (f < .06 ? (f+.05)/.11 : (.2-f)/.14) : 0;
+    ed[i*4] = 255; ed[i*4+1] = 70; ed[i*4+2] = 30; ed[i*4+3] = Math.round(255*p*Math.max(0,band));
+    if(band > .5 && frontPts.length < 90 && Math.random() < .012) frontPts.push([(i%LW)*8+4, y*8+4]);
+  }
+  dissCtx.putImageData(dissImg,0,0); edgeCtx.putImageData(edgeImg,0,0);
+  dissUpCtx.clearRect(0,0,320,180); dissUpCtx.drawImage(dissC,0,0,320,180);       // two-step upscale = softer edge
+  edgeUpCtx.clearRect(0,0,320,180); edgeUpCtx.drawImage(edgeC,0,0,320,180);
+}
 const coverC = mk(W,H), coverCtx = coverC.getContext('2d');
 let segmenter = null, plateTicks = 0, personPts = [], personCenter = null;
 
@@ -301,10 +353,17 @@ function segmentTick(now){
     const a = m.getAsFloat32Array(), d = maskImg.data;
     let n = 0, sx = 0, sy = 0; personPts = [];
     for(let i=0;i<a.length;i++){
-      const pr = a[i];
+      const pr = a[i], x = i % SW, y = (i/SW)|0;
       d[i*4+3] = pr < .35 ? 0 : pr > .65 ? 255 : Math.round((pr-.35)/.3*255);
-      if(pr > .6){ n++; const x = i % SW, y = (i/SW)|0; sx += x; sy += y;
+      if(!(x&1) && !(y&1)) personLow[(y>>1)*LW+(x>>1)] = pr;
+      if(pr > .6){ n++; sx += x; sy += y;
         if(Math.random() < .04 && personPts.length < 2500) personPts.push([x*(W/SW), y*(H/SH)]); }
+    }
+    for(let y=0;y<LH;y++) for(let x=0;x<LW;x++){                              // grow by one low-res pixel so no halo of the real person is left
+      let m = 0;
+      for(let dy=-1;dy<=1;dy++){ const yy = y+dy; if(yy<0||yy>=LH) continue;
+        for(let dx=-1;dx<=1;dx++){ const xx = x+dx; if(xx<0||xx>=LW) continue; const v = personLow[yy*LW+xx]; if(v > m) m = v; } }
+      personDil[y*LW+x] = m;
     }
     maskCtx.putImageData(maskImg, 0, 0);
     personCenter = n > 80 ? [sx/n*(W/SW), sy/n*(H/SH)] : null;
@@ -320,19 +379,146 @@ function segmentTick(now){
 
 function drawCover(amount){
   if(amount <= .01 || !segmenter || plateTicks < 3) return;
+  buildDissolve(amount);
   const c = coverCtx;
   c.globalCompositeOperation='source-over'; c.globalAlpha=1; c.clearRect(0,0,W,H);
   c.fillStyle='#0b0d12'; c.fillRect(0,0,W,H);
   c.drawImage(tinyC,0,0,W,H);
   c.drawImage(plateC,0,0,W,H);
-  c.globalCompositeOperation='destination-in'; c.globalAlpha=Math.min(1,amount); c.drawImage(maskBigC,0,0,W,H);   // only inside the person
-  c.globalAlpha=1; c.globalCompositeOperation='source-atop'; c.fillStyle='rgba(0,0,0,.45)'; c.fillRect(0,0,W,H);   // same dimming as the video
+  c.globalCompositeOperation='destination-in'; c.drawImage(dissUp,0,0,W,H);                 // only where the body has turned to crows
+  c.globalCompositeOperation='source-atop'; c.fillStyle='rgba(0,0,0,.45)'; c.fillRect(0,0,W,H);   // same dimming as the video
   c.globalCompositeOperation='source-over';
   ctx.drawImage(coverC,0,0);
+  ctx.globalCompositeOperation='lighter'; ctx.globalAlpha=.85; ctx.drawImage(edgeUp,0,0,W,H);     // glowing ember edge
+  ctx.globalAlpha=1; ctx.globalCompositeOperation='source-over';
 }
 function vanishAmount(e, d){
   const up = Math.max(0,Math.min(1,(e-.3)/2.6)), down = Math.max(0,Math.min(1,(d-e)/1.6)), t = Math.min(up,down);
   return t*t*(3-2*t);
+}
+
+// ---------- optional green-screen crow clip (bring your own; only use clips you are licensed to use, e.g. CC0) ----------
+const keyC = mk(960,540);
+const kgl = keyC.getContext('webgl', {premultipliedAlpha:true, alpha:true, antialias:false});
+let keyVid = null, keyReady = false, keyMode = +(localStorage.getItem('keyMode') || 0), kModeLoc = null;
+const keyStateEl = document.getElementById('keystate');
+if(kgl){
+  const sh = (t, src) => { const x = kgl.createShader(t); kgl.shaderSource(x, src); kgl.compileShader(x); return x; };
+  const pr = kgl.createProgram();
+  kgl.attachShader(pr, sh(kgl.VERTEX_SHADER, 'attribute vec2 a; varying vec2 v; void main(){ v = a*.5+.5; gl_Position = vec4(a,0.,1.); }'));
+  kgl.attachShader(pr, sh(kgl.FRAGMENT_SHADER, `precision mediump float; varying vec2 v; uniform sampler2D t; uniform float m;
+    void main(){
+      vec3 c = texture2D(t, v).rgb; float a = 1.0;
+      if(m < .5){ float g = c.g - max(c.r,c.b); a = 1.0 - smoothstep(.08,.28,g); c.g = min(c.g, max(c.r,c.b)); }          // green screen + spill removal
+      else if(m < 1.5){ float b = c.b - max(c.r,c.g); a = 1.0 - smoothstep(.08,.28,b); c.b = min(c.b, max(c.r,c.g)); }    // blue screen
+      else if(m < 2.5){ float l = dot(c, vec3(.299,.587,.114)); a = 1.0 - smoothstep(.55,.9,l); }                          // dark subject on white
+      else { float l = max(c.r,max(c.g,c.b)); a = smoothstep(.05,.4,l); }                                                  // bright subject on black
+      gl_FragColor = vec4(c*a, a);
+    }`));
+  kgl.linkProgram(pr); kgl.useProgram(pr);
+  kgl.bindBuffer(kgl.ARRAY_BUFFER, kgl.createBuffer());
+  kgl.bufferData(kgl.ARRAY_BUFFER, new Float32Array([-1,-1,1,-1,-1,1,1,1]), kgl.STATIC_DRAW);
+  const loc = kgl.getAttribLocation(pr,'a'); kgl.enableVertexAttribArray(loc); kgl.vertexAttribPointer(loc,2,kgl.FLOAT,false,0,0);
+  kgl.bindTexture(kgl.TEXTURE_2D, kgl.createTexture());
+  for(const [k,v] of [[kgl.TEXTURE_WRAP_S,kgl.CLAMP_TO_EDGE],[kgl.TEXTURE_WRAP_T,kgl.CLAMP_TO_EDGE],[kgl.TEXTURE_MIN_FILTER,kgl.LINEAR],[kgl.TEXTURE_MAG_FILTER,kgl.LINEAR]]) kgl.texParameteri(kgl.TEXTURE_2D,k,v);
+  kgl.pixelStorei(kgl.UNPACK_FLIP_Y_WEBGL, true);
+  kModeLoc = kgl.getUniformLocation(pr,'m'); kgl.viewport(0,0,960,540);
+}
+const idb = {
+  open(){ return new Promise((res,rej) => { const r = indexedDB.open('hand-fx',1); r.onupgradeneeded = () => r.result.createObjectStore('assets'); r.onsuccess = () => res(r.result); r.onerror = () => rej(r.error); }); },
+  async run(mode, fn){ const db = await this.open(); return new Promise((res,rej) => { const q = fn(db.transaction('assets',mode).objectStore('assets')); q.onsuccess = () => res(q.result); q.onerror = () => rej(q.error); }); },
+  get(k){ return this.run('readonly', st => st.get(k)); }, set(k,v){ return this.run('readwrite', st => st.put(v,k)); }, del(k){ return this.run('readwrite', st => st.delete(k)); },
+};
+function setKeyClip(blob, persist = true){
+  if(!kgl) return Promise.resolve(false);
+  if(keyVid){ keyVid.pause(); URL.revokeObjectURL(keyVid.src); }
+  keyReady = false;
+  const v = keyVid = Object.assign(document.createElement('video'), {loop:true, muted:true, playsInline:true, preload:'auto'});
+  v.src = URL.createObjectURL(blob);
+  return new Promise(res => {
+    v.onloadeddata = () => { keyReady = true; keyStateEl.textContent = 'clip ✓'; res(true); };
+    v.onerror = () => { keyReady = false; keyStateEl.textContent = 'cannot read that video'; res(false); };
+    v.load();
+  }).then(ok => { if(ok && persist) idb.set('crows', blob).catch(() => {}); return ok; });
+}
+function renderKey(){
+  kgl.texImage2D(kgl.TEXTURE_2D,0,kgl.RGBA,kgl.RGBA,kgl.UNSIGNED_BYTE,keyVid);
+  kgl.uniform1f(kModeLoc, keyMode); kgl.clearColor(0,0,0,0); kgl.clear(kgl.COLOR_BUFFER_BIT); kgl.drawArrays(kgl.TRIANGLE_STRIP,0,4);
+}
+function drawKeyed(e, d){
+  if(!keyReady) return;
+  if(keyVid.paused) keyVid.play().catch(() => {});
+  if(keyVid.readyState < 2) return;
+  renderKey();
+  ctx.globalAlpha = Math.max(0, Math.min(1, e/.35, (d-e)/.9));
+  ctx.globalCompositeOperation = keyMode === 3 ? 'lighter' : 'source-over';
+  ctx.drawImage(keyC,0,0,W,H);
+  ctx.globalAlpha = 1; ctx.globalCompositeOperation = 'source-over';
+}
+{
+  const sel = document.getElementById('keymode'); sel.value = String(keyMode);
+  sel.onchange = () => { keyMode = +sel.value; localStorage.setItem('keyMode', keyMode); };
+  const file = document.getElementById('keyfile');
+  file.onchange = () => { if(file.files[0]) setKeyClip(file.files[0]); file.value = ''; };
+  document.getElementById('keyclear').onclick = () => { if(keyVid){ keyVid.pause(); } keyVid = null; keyReady = false; keyStateEl.textContent = ''; idb.del('crows').catch(() => {}); };
+  addEventListener('dragover', e => e.preventDefault());
+  addEventListener('drop', e => { e.preventDefault(); const f = e.dataTransfer.files[0]; if(f && f.type.startsWith('video/')) setKeyClip(f); });
+  idb.get('crows').then(b => { if(b) setKeyClip(b, false); }).catch(() => {});
+}
+
+// ---------- synthesized sound (no samples: everything is generated, so there is nothing to license) ----------
+let actx = null, master = null, noiseBuf = null, muted = false;
+const muteBtn = document.getElementById('mute');
+function audioInit(){
+  if(actx) return;
+  try {
+    actx = new (window.AudioContext || window.webkitAudioContext)();
+    master = actx.createGain(); master.gain.value = muted ? 0 : .55; master.connect(actx.destination);
+    noiseBuf = actx.createBuffer(1, actx.sampleRate*2, actx.sampleRate);
+    const d = noiseBuf.getChannelData(0); for(let i=0;i<d.length;i++) d[i] = Math.random()*2-1;
+  } catch(e){ actx = null; }
+}
+function setMuted(m){ muted = m; if(master) master.gain.value = m ? 0 : .55; muteBtn.textContent = m ? '🔇' : '🔊'; }
+muteBtn.onclick = () => setMuted(!muted);
+addEventListener('keydown', e => { if(e.key === 'm' || e.key === 'M') setMuted(!muted); });
+const noiseSrc = () => { const n = actx.createBufferSource(); n.buffer = noiseBuf; n.loop = true; return n; };
+function caw(t, pitch = 1, vol = .2){
+  const o = actx.createOscillator(); o.type = 'sawtooth';
+  o.frequency.setValueAtTime(760*pitch, t); o.frequency.exponentialRampToValueAtTime(430*pitch, t+.26);
+  const am = actx.createGain(); am.gain.value = .55;
+  const lfo = actx.createOscillator(); lfo.type = 'square'; lfo.frequency.value = 62;
+  const lg = actx.createGain(); lg.gain.value = .45; lfo.connect(lg); lg.connect(am.gain);          // throaty rasp
+  const f1 = actx.createBiquadFilter(); f1.type = 'bandpass'; f1.frequency.value = 850*pitch; f1.Q.value = 3;
+  const f2 = actx.createBiquadFilter(); f2.type = 'bandpass'; f2.frequency.value = 2100*pitch; f2.Q.value = 4;
+  const env = actx.createGain(); env.gain.setValueAtTime(0,t); env.gain.linearRampToValueAtTime(vol,t+.03); env.gain.exponentialRampToValueAtTime(.001,t+.34);
+  o.connect(am); am.connect(f1); am.connect(f2); f1.connect(env); f2.connect(env); env.connect(master);
+  o.start(t); lfo.start(t); o.stop(t+.4); lfo.stop(t+.4);
+}
+function flutter(t, dur, vol){                                                                          // wing beats
+  const n = noiseSrc(), bp = actx.createBiquadFilter(); bp.type = 'bandpass'; bp.frequency.value = 900; bp.Q.value = .7;
+  const g = actx.createGain(); g.gain.value = vol*.5;
+  const lfo = actx.createOscillator(); lfo.frequency.value = 12; const lg = actx.createGain(); lg.gain.value = vol*.5; lfo.connect(lg); lg.connect(g.gain);
+  const env = actx.createGain(); env.gain.setValueAtTime(0,t); env.gain.linearRampToValueAtTime(1,t+.4); env.gain.setValueAtTime(1,t+dur-1); env.gain.linearRampToValueAtTime(0,t+dur);
+  n.connect(bp); bp.connect(g); g.connect(env); env.connect(master); n.start(t); lfo.start(t); n.stop(t+dur); lfo.stop(t+dur);
+}
+function whoosh(t){
+  const n = noiseSrc(), lp = actx.createBiquadFilter(); lp.type = 'lowpass';
+  lp.frequency.setValueAtTime(250,t); lp.frequency.exponentialRampToValueAtTime(3200,t+.7); lp.frequency.exponentialRampToValueAtTime(300,t+1.8);
+  const g = actx.createGain(); g.gain.setValueAtTime(0,t); g.gain.linearRampToValueAtTime(.5,t+.6); g.gain.linearRampToValueAtTime(0,t+1.9);
+  n.connect(lp); lp.connect(g); g.connect(master); n.start(t); n.stop(t+2);
+}
+function thud(t){
+  const o = actx.createOscillator(); o.frequency.setValueAtTime(85,t); o.frequency.exponentialRampToValueAtTime(34,t+.5);
+  const g = actx.createGain(); g.gain.setValueAtTime(.7,t); g.gain.exponentialRampToValueAtTime(.001,t+.6);
+  o.connect(g); g.connect(master); o.start(t); o.stop(t+.7);
+}
+function crowSfx(){
+  if(!actx) return;
+  if(actx.state === 'suspended') actx.resume();
+  const t = actx.currentTime + .03;
+  thud(t); whoosh(t); flutter(t+.1, 4.6, .13);
+  for(let i=0;i<9;i++) caw(t + .2 + i*.3 + rand(0,.14), rand(.8,1.25), rand(.12,.24));
+  for(let i=0;i<4;i++) caw(t + 3 + i*.35 + rand(0,.2), rand(1,1.4), .07);                              // distant calls
 }
 
 // ---------- anime techniques ----------
@@ -394,8 +580,9 @@ function startJutsu(c){
   if(c.type==='domain') addShake(14,.6);
   if(c.type==='crows'){
     const j = jutsus[jutsus.length-1]; addShake(8,.4);
-    j.crows = Array.from({length:120}, () => ({delay:rand(.1,2.4), life:rand(2.3,3.2), th0:rand(0,Math.PI*2), spin:rand(2,4)*(Math.random()<.5?-1:1),
-      r0:rand(30,140), rEnd:rand(800,1600), rise:rand(60,260), size:rand(13,28), ph:rand(0,6)}));
+    j.crows = []; j.burst = false; j.lastV = 0;
+    if(keyReady) keyVid.currentTime = 0;
+    crowSfx();
   }
   if(c.type==='chidori') flash = .5;
 }
@@ -465,22 +652,40 @@ function fireBlast(){
   flash = 1; addShake(26,.7); charge = null;
 }
 
-function drawCrow(x,y,ang,size,flap,alpha){
-  const ff = .5 + .5*Math.sin(flap), S = size;
-  ctx.save(); ctx.translate(x,y); ctx.rotate(ang);
-  if(Math.cos(ang) < 0) ctx.scale(1,-1);                 // keep wings pointing up when flying left
-  ctx.globalAlpha = alpha; ctx.fillStyle='#07070b'; ctx.strokeStyle='rgba(255,70,70,.55)'; ctx.lineWidth=1.4;
-  const H = S*(.1 + .95*ff);
-  ctx.beginPath();
-  ctx.ellipse(0,0,S*.5,S*.17,0,0,7);                                        // body
-  ctx.moveTo(S*.68,-S*.05); ctx.arc(S*.56,-S*.05,S*.12,0,7);                // head
-  ctx.moveTo(S*.64,-S*.09); ctx.lineTo(S*1.0,-S*.02); ctx.lineTo(S*.64,.0); // beak
-  ctx.moveTo(-S*.4,-S*.08); ctx.lineTo(-S*1.05,-S*.03); ctx.lineTo(-S*1.0,S*.07); ctx.lineTo(-S*.4,S*.1); // tail
-  ctx.moveTo(S*.22,-S*.1);                                                   // near wing
-  ctx.quadraticCurveTo(S*.05,-H*.8,-S*.55,-H); ctx.quadraticCurveTo(-S*.25,-H*.45,-S*.35,-S*.04);
-  ctx.moveTo(S*.05,-S*.1);                                                   // far wing
-  ctx.quadraticCurveTo(-S*.1,-H*.65,-S*.7,-H*.8); ctx.quadraticCurveTo(-S*.35,-H*.35,-S*.3,-S*.04);
-  ctx.fill(); ctx.stroke(); ctx.restore();
+// One wing in side view: shoulder -> wrist (arm) -> five splayed primary feathers -> back to the body. g = raise angle, lag = how far the hand trails the arm.
+function featherWing(S, g, lag, sc){
+  const shx = S*.1, shy = -S*.07, L1 = S*.5*sc, L2 = S*.6*sc;
+  const wx = shx - Math.cos(g)*L1*.4, wy = shy - Math.sin(g)*L1, g2 = g*.7 - lag, tips = [];
+  ctx.moveTo(shx+S*.12, shy+S*.1); ctx.lineTo(wx, wy);
+  for(let i=0;i<5;i++){ const a = g2 + .32 - i*.2, L = L2*(1 - .1*i); tips.push([wx - Math.cos(a)*L*.62, wy - Math.sin(a)*L]); }
+  for(let i=0;i<5;i++){
+    ctx.lineTo(tips[i][0], tips[i][1]);
+    if(i < 4) ctx.lineTo((tips[i][0]+tips[i+1][0])/2*.9 + wx*.1, (tips[i][1]+tips[i+1][1])/2*.9 + wy*.1);   // notch between feathers
+  }
+  ctx.quadraticCurveTo(shx - S*.3, shy + S*.02, shx - S*.5, shy + S*.15); ctx.closePath();
+}
+function drawCrow(x, y, ang, S, phase, alpha, spd = 0){
+  const g = (Math.sin(phase) + .3*Math.sin(2*phase+.6))*.8 + .2, lag = .45*Math.cos(phase);   // quick downstroke, slower recovery
+  const ghosts = spd > 350 && S > 20 ? 2 : 0;                                                  // motion-blur trail for fast, close crows
+  for(let gi=ghosts; gi>=0; gi--){
+    ctx.save(); ctx.translate(x - Math.cos(ang)*gi*S*.4, y - Math.sin(ang)*gi*S*.4); ctx.rotate(ang);
+    if(Math.cos(ang) < 0) ctx.scale(1,-1);                                                     // wings stay on top when flying left
+    ctx.globalAlpha = alpha * (gi ? .22/gi : 1);
+    ctx.beginPath(); featherWing(S, g-.5, lag+.25, .85); ctx.fillStyle = '#14141c'; ctx.fill();   // far wing, slightly lighter
+    ctx.beginPath();
+    ctx.moveTo(S*.52,0); ctx.ellipse(S*.02,0,S*.5,S*.16,0,0,7);                                  // body
+    ctx.moveTo(S*.64,-S*.05); ctx.arc(S*.54,-S*.05,S*.11,0,7);                                  // head
+    ctx.moveTo(S*.62,-S*.1); ctx.lineTo(S*.98,-S*.02); ctx.lineTo(S*.62,.0);                    // beak
+    ctx.moveTo(-S*.4,-S*.07); ctx.lineTo(-S*1.0,-S*.04); ctx.lineTo(-S*.95,S*.08); ctx.lineTo(-S*.4,S*.1);   // tail
+    featherWing(S, g, lag, 1);                                                                   // near wing
+    ctx.fillStyle = '#05050a'; ctx.strokeStyle = 'rgba(255,70,60,.35)'; ctx.lineWidth = 1.1; ctx.fill(); if(!gi) ctx.stroke();
+    ctx.restore();
+  }
+}
+function spawnCrow(j, e, x, y){
+  const z = Math.random();                                                                       // depth: 0 far/small, 1 near/large
+  j.crows.push({sx:x, sy:y, t0:e, life:rand(2,3)*(1.15-.4*z), th0:rand(0,Math.PI*2), spin:rand(1.6,3.6)*(Math.random()<.5?-1:1),
+    r0:rand(20,120), rEnd:rand(700,1500)*(.75+.7*z), rise:rand(60,240), size:rand(12,24)*(.55+z), z, ph:rand(0,6), wob:rand(0,6)});
 }
 function drawSharingan(x,y,r,a,rot){
   ctx.save(); ctx.translate(x,y); ctx.globalAlpha = a;
@@ -577,28 +782,41 @@ function drawJutsus(dt, now){
     }
 
     else if(j.type==='crows'){
-      const org = personCenter || [j.sx, j.sy], vz = vanishAmount(e, d);
-      ctx.fillStyle=`rgba(25,0,0,${.3*k})`; ctx.fillRect(0,0,W,H);                         // blood-red dusk
+      const org = personCenter || [j.sx, j.sy], vz = vanishAmount(e, d), rising = vz > j.lastV; j.lastV = vz;
+      const env = Math.max(0, Math.min(1, e/.8, (d-e)/1.2));
+      ctx.fillStyle=`rgba(25,0,0,${.26*env})`; ctx.fillRect(0,0,W,H);                       // blood-red dusk + vignette
+      const vg = ctx.createRadialGradient(W/2,H/2,H*.35,W/2,H/2,H*.95);
+      vg.addColorStop(0,'rgba(0,0,0,0)'); vg.addColorStop(1,`rgba(35,0,0,${.7*env})`); ctx.fillStyle = vg; ctx.fillRect(0,0,W,H);
       const bt = Math.min(1,e/.45);
-      if(bt < 1){                                                                           // black poof
+      if(bt < 1){                                                                             // black poof
         const g = ctx.createRadialGradient(org[0],org[1],0,org[0],org[1],380*bt+40);
         g.addColorStop(0,`rgba(0,0,0,${.8*(1-bt)})`); g.addColorStop(1,'rgba(0,0,0,0)');
         ctx.fillStyle=g; ctx.beginPath(); ctx.arc(org[0],org[1],380*bt+40,0,7); ctx.fill();
       }
       if(e < 1.1) drawSharingan(W/2, H*.3, 110+e*60, Math.max(0,1-e/1.1), e*5);
-      if(personPts.length && vz > .02 && vz < .98){                                         // feathers peel off the body as it dissolves
-        for(let q=0;q<5;q++){ const pt = personPts[(Math.random()*personPts.length)|0];
+      drawKeyed(e, d);                                                                        // your green-screen clip, if you loaded one
+      if(!j.burst && e > .12){ j.burst = true; for(let q=0;q<26;q++) spawnCrow(j, e, org[0]+rand(-60,60), org[1]+rand(-90,90)); }
+      if(rising && vz > .02 && vz < .98 && j.crows.length < 170){                            // crows are born exactly where the body is dissolving
+        const n = Math.floor(70*dt*(keyReady ? .5 : 1) + Math.random());
+        for(let q=0;q<n;q++){
+          const pt = frontPts.length ? frontPts[(Math.random()*frontPts.length)|0] : personPts.length ? personPts[(Math.random()*personPts.length)|0] : [org[0]+rand(-90,90), org[1]+rand(-120,120)];
+          spawnCrow(j, e, pt[0], pt[1]);
+        }
+      }
+      if(frontPts.length && vz > .02 && vz < .98){
+        for(let q=0;q<2;q++){ const pt = frontPts[(Math.random()*frontPts.length)|0];          // black smoke and drifting feathers along the edge
+          spawn({x:pt[0],y:pt[1],vx:rand(-40,40),vy:rand(-120,-30),life:rand(.8,1.6),size:rand(18,40),dark:true,drag:.97});
           spawn({x:pt[0],y:pt[1],vx:rand(-60,60),vy:rand(-120,20),ay:40,life:rand(.8,1.6),size:rand(5,10),shape:'feather',rot:rand(0,6),vr:rand(-4,4),drag:.985}); }
       }
+      j.crows = j.crows.filter(c => (e-c.t0)/c.life <= 1);
+      j.crows.sort((a,b) => a.z - b.z);                                                       // far crows first, near crows on top
       for(const c of j.crows){
-        const u = (e-c.delay)/c.life; if(u < 0 || u > 1) continue;
-        if(c.sx === undefined){                                                              // each crow is born from a random point on the body
-          const pt = personPts.length ? personPts[(Math.random()*personPts.length)|0] : [org[0]+rand(-90,90), org[1]+rand(-120,120)];
-          c.sx = pt[0]; c.sy = pt[1];
-        }
-        const pos = (uu) => { const r = c.r0*uu + uu*uu*c.rEnd, th = c.th0 + c.spin*uu; return [c.sx+Math.cos(th)*r, c.sy+Math.sin(th)*r*.7 - uu*c.rise]; };
+        const u = (e-c.t0)/c.life; if(u < 0) continue;
+        const pos = (uu) => { const r = c.r0*uu + uu*uu*c.rEnd, th = c.th0 + c.spin*uu;
+          return [c.sx+Math.cos(th)*r + Math.sin(e*4+c.wob)*6*(1-uu), c.sy+Math.sin(th)*r*.7 - uu*c.rise]; };
         const [x1,y1] = pos(u), [x2,y2] = pos(Math.min(1,u+.02));
-        drawCrow(x1,y1, Math.atan2(y2-y1,x2-x1), c.size*(.6+1.2*u), e*22 + c.ph, u > .85 ? (1-u)/.15 : u < .08 ? u/.08 : 1);
+        const spd = Math.hypot(x2-x1,y2-y1)/(.02*c.life);
+        drawCrow(x1,y1, Math.atan2(y2-y1,x2-x1), c.size*(.6+1.2*u), e*22 + c.ph, (.7+.3*c.z)*(u > .85 ? (1-u)/.15 : u < .08 ? u/.08 : 1), spd);
       }
     }
 
@@ -655,7 +873,7 @@ function drawBanner(now){
 // ---------- main loop ----------
 const LABELS = {Open_Palm:'✋ Open palm',Closed_Fist:'✊ Fist',Victory:'✌️ Victory',Pointing_Up:'☝️ Pointing',
                 Thumb_Up:'👍 Thumb up',Thumb_Down:'👎 Thumb down',ILoveYou:'🤟 I love you'};
-let primaryHi = 0, segCount = 0;
+let primaryHi = 0, segCount = 0, lastGrade = 0;
 let recognizer, last = performance.now(), lastVideoTime = -1, result = null;
 
 function frame(){
@@ -697,6 +915,9 @@ function frame(){
   updateParticles(dt);
   const vj = jutsus.find(x => x.type === 'crows');
   drawCover(vj ? vanishAmount(Math.max(0,(now-vj.t0)/1000), vj.dur) : 0);   // hide the person behind the learned background
+  const gAmt = vj ? Math.max(0, Math.min(1, (now-vj.t0)/800, (vj.dur*1000-(now-vj.t0))/1200)) : 0, gKey = Math.round(gAmt*50);
+  if(gKey !== lastGrade){ lastGrade = gKey; stageEl.style.filter = gKey ? `saturate(${(1-.5*gKey/50).toFixed(2)}) contrast(${(1+.15*gKey/50).toFixed(2)})` : ''; }   // cinematic grade on video + cover alike
+  if(!vj && keyVid && !keyVid.paused) keyVid.pause();
   drawJutsus(dt, now);
   drawRings(dt);
   drawTrails();
@@ -743,11 +964,12 @@ async function init(){
 }
 
 document.getElementById('go').onclick = async () => {
+  audioInit();
   document.getElementById('start').remove();
   hud.textContent = 'Starting…';
   try { await init(); } catch(e){ hud.textContent = 'Error: ' + e.message; console.error(e); }
 };
-window.fx = {resetPlate(){ plateCtx.clearRect(0,0,640,360); tinyCtx.clearRect(0,0,64,36); plateTicks=0; }, testPerson(cx,cy,rx,ry){ segmenter = {segmentForVideo(){}}; maskCtx.clearRect(0,0,SW,SH); maskCtx.fillStyle='#000'; maskCtx.beginPath(); maskCtx.ellipse(cx/4,cy/4,rx/4,ry/4,0,0,7); maskCtx.fill(); personPts=[]; for(let i=0;i<800;i++){ const a=Math.random()*6.28, r=Math.sqrt(Math.random()); personPts.push([cx+Math.cos(a)*rx*r, cy+Math.sin(a)*ry*r]); } personCenter=[cx,cy]; }, jutsuAge(){ return jutsus[0] ? (performance.now()-jutsus[0].t0)/1000 : -1; }, holdHand(x,y,size){ setInterval(()=>{ lastHand = {x,y,size,t:performance.now()}; },30); }, startJutsu, COMBOS, jutsus, spawn, testBlast(){ charge = {t:2.5,size0:100,lost:0,x:W/2,y:H/2}; fireBlast(); }};
+window.fx = {loadKeyBlob(b,m){ if(m!==undefined) keyMode = m; return setKeyClip(b,false); }, resetPlate(){ plateCtx.clearRect(0,0,640,360); tinyCtx.clearRect(0,0,64,36); plateTicks=0; }, testPerson(cx,cy,rx,ry){ segmenter = {segmentForVideo(){}}; maskCtx.clearRect(0,0,SW,SH); maskCtx.fillStyle='#000'; maskCtx.beginPath(); maskCtx.ellipse(cx/4,cy/4,rx/4,ry/4,0,0,7); maskCtx.fill(); personPts=[]; for(let i=0;i<800;i++){ const a=Math.random()*6.28, r=Math.sqrt(Math.random()); personPts.push([cx+Math.cos(a)*rx*r, cy+Math.sin(a)*ry*r]); } personCenter=[cx,cy]; for(let y=0;y<LH;y++) for(let x=0;x<LW;x++){ const px=(x+.5)*8, py=(y+.5)*8, inside=((px-cx)/rx)**2+((py-cy)/ry)**2<=1; personLow[y*LW+x]=inside?1:0; personDil[y*LW+x]=inside?1:0; } }, jutsuAge(){ return jutsus[0] ? (performance.now()-jutsus[0].t0)/1000 : -1; }, holdHand(x,y,size){ setInterval(()=>{ lastHand = {x,y,size,t:performance.now()}; },30); }, startJutsu, COMBOS, jutsus, spawn, testBlast(){ charge = {t:2.5,size0:100,lost:0,x:W/2,y:H/2}; fireBlast(); }};
 </script>
 </body>
 </html>
