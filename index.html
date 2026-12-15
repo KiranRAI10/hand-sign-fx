@@ -38,7 +38,13 @@
 </div>
 
 <script type="module">
-import {GestureRecognizer, FilesetResolver} from "./lib/vision_bundle.mjs";
+let GestureRecognizer, FilesetResolver;
+// Load the library through a Blob so it works even if the local server sends a wrong MIME type (common on Windows).
+async function loadVision(){
+  const code = await (await fetch('./lib/vision_bundle.mjs')).text();
+  const url = URL.createObjectURL(new Blob([code], {type:'text/javascript'}));
+  ({GestureRecognizer, FilesetResolver} = await import(url));
+}
 
 const W = 1280, H = 720;
 const video = document.getElementById('cam');
@@ -276,6 +282,7 @@ async function init(){
   }
   video.srcObject = stream; await video.play();
   hud.textContent = 'Loading hand model…';
+  await loadVision();
   const fileset = await FilesetResolver.forVisionTasks("./lib");
   const make = (delegate) => GestureRecognizer.createFromOptions(fileset, {
     baseOptions:{modelAssetPath:"./model/gesture_recognizer.task", delegate},
@@ -288,6 +295,7 @@ async function init(){
 
 document.getElementById('go').onclick = async () => {
   document.getElementById('start').remove();
+  hud.textContent = 'Starting…';
   try { await init(); } catch(e){ hud.textContent = 'Error: ' + e.message; console.error(e); }
 };
 </script>
