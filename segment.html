@@ -1,0 +1,33 @@
+<!DOCTYPE html>
+<meta charset="utf-8">
+<title>segmenter (isolated)</title>
+<script type="module">
+// Runs MediaPipe's person segmenter in its own page so its WebAssembly/GL state can never collide with the hand model in the main page.
+console.info('segment.html: script started');
+let seg = null;
+const cv = Object.assign(document.createElement('canvas'), {width:320, height:180}), cx = cv.getContext('2d');
+const post = (m, t) => parent.postMessage(m, location.origin, t || []);
+(async () => {
+  const code = await (await fetch('./lib/vision_bundle.mjs')).text();   // via Blob so a wrong server MIME type cannot break it
+  const {ImageSegmenter, FilesetResolver} = await import(URL.createObjectURL(new Blob([code], {type:'text/javascript'})));
+  console.info('segment.html: library imported');
+  const fs = await FilesetResolver.forVisionTasks('./lib');
+  seg = await ImageSegmenter.createFromOptions(fs, {
+    baseOptions:{modelAssetPath:'./model/selfie_segmenter.tflite', delegate:'CPU'},
+    runningMode:'VIDEO', outputConfidenceMasks:true, outputCategoryMask:false });
+  console.info('segment.html: model ready');
+  post({type:'ready'});
+})().catch(e => post({type:'error', message:String((e && e.message) || e)}));
+
+addEventListener('message', ev => {
+  if(ev.origin !== location.origin || !ev.data || ev.data.type !== 'frame' || !seg) return;
+  try {
+    cx.drawImage(ev.data.bitmap, 0, 0); ev.data.bitmap.close();
+    seg.segmentForVideo(cv, ev.data.ts, res => {
+      const a = res.confidenceMasks[0].getAsFloat32Array(), out = new Uint8Array(a.length);
+      for(let i=0;i<a.length;i++) out[i] = Math.max(0, Math.min(255, Math.round(a[i]*255)));
+      post({type:'mask', data:out}, [out.buffer]);
+    });
+  } catch(e){ post({type:'error', message:String((e && e.message) || e)}); }
+});
+</script>

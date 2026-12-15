@@ -345,29 +345,53 @@ function buildDissolve(progress){
 const coverC = mk(W,H), coverCtx = coverC.getContext('2d');
 let segmenter = null, plateTicks = 0, personPts = [], personCenter = null;
 
+// The segmenter lives in a hidden iframe (segment.html): a separate page = separate WebAssembly/GL state, so it cannot disturb the hand model.
+let segFrame = null, segBusy = false, segBusyAt = 0, maskCount = 0;
+function initSegmenter(){
+  segFrame = document.createElement('iframe'); segFrame.src = './segment.html';
+  segFrame.style.cssText = 'position:absolute;left:-10px;top:-10px;width:1px;height:1px;opacity:0;pointer-events:none;border:0';
+  document.body.appendChild(segFrame);
+  addEventListener('message', ev => {
+    if(ev.origin !== location.origin || ev.source !== segFrame.contentWindow || !ev.data) return;
+    const m = ev.data;
+    if(m.type === 'ready'){ segmenter = {iframe:true}; console.info('segmenter ready'); }
+    else if(m.type === 'mask'){ segBusy = false; maskCount++; try { onMask(m.data); } catch(e){ console.warn('mask error', e); } }
+    else if(m.type === 'error'){ segBusy = false; console.warn('Segmenter problem – Itachi effect may not hide your body:', m.message); }
+  });
+}
+
 function segmentTick(now){
   if(!segmenter) return;
+  if(segmenter.test){ learnBackground(); return; }
+  if(segBusy && now - segBusyAt < 2500) return;                      // one request at a time
   segInCtx.drawImage(video, 0, 0, SW, SH);
-  segmenter.segmentForVideo(segIn, now, (res) => {
-    const m = res.confidenceMasks && res.confidenceMasks[0]; if(!m) return;
-    const a = m.getAsFloat32Array(), d = maskImg.data;
-    let n = 0, sx = 0, sy = 0; personPts = [];
-    for(let i=0;i<a.length;i++){
-      const pr = a[i], x = i % SW, y = (i/SW)|0;
-      d[i*4+3] = pr < .35 ? 0 : pr > .65 ? 255 : Math.round((pr-.35)/.3*255);
-      if(!(x&1) && !(y&1)) personLow[(y>>1)*LW+(x>>1)] = pr;
-      if(pr > .6){ n++; sx += x; sy += y;
-        if(Math.random() < .04 && personPts.length < 2500) personPts.push([x*(W/SW), y*(H/SH)]); }
-    }
-    for(let y=0;y<LH;y++) for(let x=0;x<LW;x++){                              // grow by one low-res pixel so no halo of the real person is left
-      let m = 0;
-      for(let dy=-1;dy<=1;dy++){ const yy = y+dy; if(yy<0||yy>=LH) continue;
-        for(let dx=-1;dx<=1;dx++){ const xx = x+dx; if(xx<0||xx>=LW) continue; const v = personLow[yy*LW+xx]; if(v > m) m = v; } }
-      personDil[y*LW+x] = m;
-    }
-    maskCtx.putImageData(maskImg, 0, 0);
-    personCenter = n > 80 ? [sx/n*(W/SW), sy/n*(H/SH)] : null;
-  });
+  segBusy = true; segBusyAt = now;
+  createImageBitmap(segIn).then(bm => segFrame.contentWindow.postMessage({type:'frame', bitmap:bm, ts:now}, location.origin, [bm]))
+                          .catch(() => { segBusy = false; });
+}
+
+function onMask(u8){
+  const d = maskImg.data;
+  let n = 0, sx = 0, sy = 0; personPts = [];
+  for(let i=0;i<u8.length;i++){
+    const pr = u8[i]/255, x = i % SW, y = (i/SW)|0;
+    d[i*4+3] = pr < .35 ? 0 : pr > .65 ? 255 : Math.round((pr-.35)/.3*255);
+    if(!(x&1) && !(y&1)) personLow[(y>>1)*LW+(x>>1)] = pr;
+    if(pr > .6){ n++; sx += x; sy += y;
+      if(Math.random() < .04 && personPts.length < 2500) personPts.push([x*(W/SW), y*(H/SH)]); }
+  }
+  for(let y=0;y<LH;y++) for(let x=0;x<LW;x++){                              // grow by one low-res pixel so no halo of the real person is left
+    let m = 0;
+    for(let dy=-1;dy<=1;dy++){ const yy = y+dy; if(yy<0||yy>=LH) continue;
+      for(let dx=-1;dx<=1;dx++){ const xx = x+dx; if(xx<0||xx>=LW) continue; const v = personLow[yy*LW+xx]; if(v > m) m = v; } }
+    personDil[y*LW+x] = m;
+  }
+  maskCtx.putImageData(maskImg, 0, 0);
+  personCenter = n > 80 ? [sx/n*(W/SW), sy/n*(H/SH)] : null;
+  learnBackground();
+}
+
+function learnBackground(){
   maskBigCtx.clearRect(0,0,640,360);                                        // grow the silhouette a few px
   for(const [dx,dy] of [[0,0],[-6,0],[6,0],[0,-6],[0,6]]) maskBigCtx.drawImage(maskC, dx, dy, 640, 360);
   tmpCtx.globalCompositeOperation = 'source-over'; tmpCtx.clearRect(0,0,640,360); tmpCtx.drawImage(video, 0, 0, 640, 360);
@@ -883,7 +907,7 @@ function frameInner(){
   if(video.readyState >= 2 && video.currentTime !== lastVideoTime){
     lastVideoTime = video.currentTime;
     result = recognizer.recognizeForVideo(video, now);
-    if(++segCount % 3 === 0){ try { segmentTick(now); } catch(e){ console.warn('segmentation off', e); segmenter = null; } }
+    if(++segCount % 3 === 0){ try { segmentTick(now); } catch(e){ console.warn('segmentation tick failed', e); } }
   }
 
   ctx.clearRect(0,0,W,H);
@@ -970,12 +994,7 @@ async function init(){
   }
   hud.textContent = 'Show a hand sign';
   requestAnimationFrame(frame);                                      // hands work right away
-  // The person segmenter (only needed for the Itachi vanish) loads in the background and can never block the app.
-  withTimeout(ImageSegmenter.createFromOptions(fileset, {
-      baseOptions:{modelAssetPath:"./model/selfie_segmenter.tflite", delegate:"CPU"},
-      runningMode:"VIDEO", outputConfidenceMasks:true, outputCategoryMask:false }), 20000, 'person segmenter')
-    .then(sg => { segmenter = sg; console.info('segmenter ready'); })
-    .catch(e => console.warn('Segmenter unavailable – Itachi effect will not hide your body', e));
+  initSegmenter();                                                   // person segmenter (only for the Itachi vanish), isolated in its own page
 }
 
 addEventListener('unhandledrejection', e => { hud.textContent = 'Error: ' + ((e.reason && e.reason.message) || e.reason); });
@@ -986,7 +1005,7 @@ document.getElementById('go').onclick = async () => {
   hud.textContent = 'Starting…';
   try { await init(); } catch(e){ hud.textContent = 'Error: ' + e.message; console.error(e); }
 };
-window.fx = {loadKeyBlob(b,m){ if(m!==undefined) keyMode = m; return setKeyClip(b,false); }, resetPlate(){ plateCtx.clearRect(0,0,640,360); tinyCtx.clearRect(0,0,64,36); plateTicks=0; }, testPerson(cx,cy,rx,ry){ segmenter = {segmentForVideo(){}}; maskCtx.clearRect(0,0,SW,SH); maskCtx.fillStyle='#000'; maskCtx.beginPath(); maskCtx.ellipse(cx/4,cy/4,rx/4,ry/4,0,0,7); maskCtx.fill(); personPts=[]; for(let i=0;i<800;i++){ const a=Math.random()*6.28, r=Math.sqrt(Math.random()); personPts.push([cx+Math.cos(a)*rx*r, cy+Math.sin(a)*ry*r]); } personCenter=[cx,cy]; for(let y=0;y<LH;y++) for(let x=0;x<LW;x++){ const px=(x+.5)*8, py=(y+.5)*8, inside=((px-cx)/rx)**2+((py-cy)/ry)**2<=1; personLow[y*LW+x]=inside?1:0; personDil[y*LW+x]=inside?1:0; } }, jutsuAge(){ return jutsus[0] ? (performance.now()-jutsus[0].t0)/1000 : -1; }, holdHand(x,y,size){ setInterval(()=>{ lastHand = {x,y,size,t:performance.now()}; },30); }, startJutsu, COMBOS, jutsus, spawn, testBlast(){ charge = {t:2.5,size0:100,lost:0,x:W/2,y:H/2}; fireBlast(); }};
+window.fx = {segStats(){ return {ready:!!segmenter, test:!!(segmenter&&segmenter.test), masks:maskCount, plateTicks}; }, loadKeyBlob(b,m){ if(m!==undefined) keyMode = m; return setKeyClip(b,false); }, resetPlate(){ plateCtx.clearRect(0,0,640,360); tinyCtx.clearRect(0,0,64,36); plateTicks=0; }, testPerson(cx,cy,rx,ry){ segmenter = {test:true}; maskCtx.clearRect(0,0,SW,SH); maskCtx.fillStyle='#000'; maskCtx.beginPath(); maskCtx.ellipse(cx/4,cy/4,rx/4,ry/4,0,0,7); maskCtx.fill(); personPts=[]; for(let i=0;i<800;i++){ const a=Math.random()*6.28, r=Math.sqrt(Math.random()); personPts.push([cx+Math.cos(a)*rx*r, cy+Math.sin(a)*ry*r]); } personCenter=[cx,cy]; for(let y=0;y<LH;y++) for(let x=0;x<LW;x++){ const px=(x+.5)*8, py=(y+.5)*8, inside=((px-cx)/rx)**2+((py-cy)/ry)**2<=1; personLow[y*LW+x]=inside?1:0; personDil[y*LW+x]=inside?1:0; } }, jutsuAge(){ return jutsus[0] ? (performance.now()-jutsus[0].t0)/1000 : -1; }, holdHand(x,y,size){ setInterval(()=>{ lastHand = {x,y,size,t:performance.now()}; },30); }, startJutsu, COMBOS, jutsus, spawn, testBlast(){ charge = {t:2.5,size0:100,lost:0,x:W/2,y:H/2}; fireBlast(); }};
 </script>
 </body>
 </html>
