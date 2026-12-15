@@ -732,10 +732,190 @@ function drawCrow(x, y, ang, S, phase, alpha, spd = 0){
     ctx.restore();
   }
 }
+// ---------- procedural 3D crow -> sprite atlas (all geometry is generated here; no external art, nothing to license) ----------
+// A small model (body, head, beak, tail of 11 feathers, wings of ~30 individual feathers each) is posed through a flap cycle and drawn
+// from several viewing angles into one canvas. At run time crows are just drawImage() calls from that atlas, which is also much cheaper
+// than tracing paths for every crow every frame.
+const CROW = {NF:24, NV:5, CELL:160, YAWS:[0,35,65,90,-55].map(d => d*Math.PI/180), PITCH:.2};
+const crowAtlas = mk(CROW.NF*CROW.CELL, CROW.NV*CROW.CELL), crowCtx = crowAtlas.getContext('2d');
+let avgDt = .016, maxCrows = 170, crowReady = false, crowNext = 0, crowModelCache = null, crowModelF = -1;
+const V3 = {
+  add:(a,b)=>[a[0]+b[0],a[1]+b[1],a[2]+b[2]], sub:(a,b)=>[a[0]-b[0],a[1]-b[1],a[2]-b[2]], mul:(a,k)=>[a[0]*k,a[1]*k,a[2]*k],
+  dot:(a,b)=>a[0]*b[0]+a[1]*b[1]+a[2]*b[2], cross:(a,b)=>[a[1]*b[2]-a[2]*b[1], a[2]*b[0]-a[0]*b[2], a[0]*b[1]-a[1]*b[0]],
+  norm:a=>{ const l = Math.hypot(a[0],a[1],a[2]) || 1; return [a[0]/l,a[1]/l,a[2]/l]; },
+  lerp:(a,b,t)=>[a[0]+(b[0]-a[0])*t, a[1]+(b[1]-a[1])*t, a[2]+(b[2]-a[2])*t],
+  rotX:(a,t)=>[a[0], a[1]*Math.cos(t)-a[2]*Math.sin(t), a[1]*Math.sin(t)+a[2]*Math.cos(t)],
+  rotY:(a,t)=>[a[0]*Math.cos(t)+a[2]*Math.sin(t), a[1], -a[0]*Math.sin(t)+a[2]*Math.cos(t)],
+  rotZ:(a,t)=>[a[0]*Math.cos(t)-a[1]*Math.sin(t), a[0]*Math.sin(t)+a[1]*Math.cos(t), a[2]],
+  axisRot:(a,ax,t)=>{ const c = Math.cos(t), s = Math.sin(t), d = V3.dot(ax,a), cr = V3.cross(ax,a);
+    return [a[0]*c+cr[0]*s+ax[0]*d*(1-c), a[1]*c+cr[1]*s+ax[1]*d*(1-c), a[2]*c+cr[2]*s+ax[2]*d*(1-c)]; },
+};
+function seeded(seed){ let t = seed>>>0; return () => { t += 0x6D2B79F5; let r = Math.imul(t ^ t>>>15, 1|t); r ^= r + Math.imul(r ^ r>>>7, 61|r); return ((r ^ r>>>14)>>>0)/4294967296; }; }
+
+function ellipsoidPts(c, rx, ry, rz, n = 150){                         // points on an ellipsoid surface (golden-spiral sampling)
+  const out = [];
+  for(let i=0;i<n;i++){ const y = 1 - 2*(i+.5)/n, r = Math.sqrt(1-y*y), th = i*2.399963;
+    out.push([c[0]+Math.cos(th)*r*rx, c[1]+y*ry, c[2]+Math.sin(th)*r*rz]); }
+  return out;
+}
+const BODY_F = (() => { const r = seeded(77), out = [];              // small body feathers give the plumage its texture and sheen
+  for(let i=0;i<95;i++){
+    const u = r()*Math.PI*2, w = Math.acos(1-2*r()), n = [Math.sin(w)*Math.cos(u), Math.cos(w), Math.sin(w)*Math.sin(u)];
+    const sn = V3.norm([n[0]/.5, n[1]/.17, n[2]/.19]);
+    let d = V3.norm(V3.sub([-1,0,0], V3.mul(sn, V3.dot([-1,0,0], sn)))); d = V3.norm(V3.add(d, V3.mul(sn, .18)));
+    out.push({p:[n[0]*.5, n[1]*.17, n[2]*.19], n:sn, d, len:.12+.06*r(), wid:.055+.03*r(), tone:r()});
+  }
+  return out; })();
+const HEAD_F = (() => { const r = seeded(91), out = [];
+  for(let i=0;i<22;i++){
+    const u = r()*Math.PI*2, w = Math.acos(1-2*r()), n = [Math.sin(w)*Math.cos(u), Math.cos(w), Math.sin(w)*Math.sin(u)];
+    if(n[0] > .55) continue;                                                // keep the face clear for the beak
+    let d = V3.norm(V3.sub([-1,0,0], V3.mul(n, V3.dot([-1,0,0], n)))); d = V3.norm(V3.add(d, V3.mul(n, .15)));
+    out.push({p:[.64+n[0]*.125, .09+n[1]*.115, n[2]*.105], n, d, len:.08+.03*r(), wid:.04+.02*r(), tone:r()});
+  }
+  return out; })();
+
+function pushFeather(prims, base, dir, up, len, wid, curl, tone, ord){
+  const side = V3.norm(V3.cross(dir, up)), nrm = V3.norm(V3.cross(side, dir));
+  const prof = [[0,.3],[.25,.5],[.65,.46],[.9,.26],[1,0]];
+  const at = (t, w) => V3.add(V3.add(base, V3.mul(dir, len*t)), V3.add(V3.mul(side, w*wid), V3.mul(nrm, -curl*len*t*t)));
+  const L = prof.map(([t,h]) => at(t,h)), R = prof.slice(0,-1).reverse().map(([t,h]) => at(t,-h));
+  prims.push({pts:[...L, ...R], n:nrm, tone, ord, rachis:[at(0,0), at(1,0)]});
+}
+
+function crowWing(prims, side, theta, bend, sweep, ph, ord0){
+  const S0 = [.2,.1,side*.13];
+  let a = V3.rotX([0,0,side], -side*theta); a = V3.rotY(a, -side*sweep);                           // span direction
+  const c = V3.norm(V3.sub([-1,0,0], V3.mul(a, V3.dot([-1,0,0], a))));                              // chord (towards the tail)
+  const nW = V3.mul(V3.norm(V3.cross(c, a)), side);                                                 // wing-surface normal ("up" when level)
+  const E = V3.add(S0, V3.mul(a,.30));
+  const a2 = V3.norm(V3.add(a, V3.mul(c, bend*.55)));
+  const W = V3.add(E, V3.mul(a2,.30));
+  const a3 = V3.norm(V3.add(V3.add(a, V3.mul(c, bend*.95+.08)), V3.mul(nW, -Math.cos(ph)*.35)));   // hand lags behind the arm
+  const Ht = V3.add(W, V3.mul(a3,.28));
+  let ord = ord0;
+  prims.push({pts:[S0,E,W,Ht, V3.add(W,V3.mul(c,.30)), V3.add(E,V3.mul(c,.31)), V3.add(S0,V3.mul(c,.28))], n:nW, tone:.2, ord:ord++, membrane:true});
+  const onArm = u => u < .5 ? V3.lerp(S0,E,u*2) : V3.lerp(E,W,(u-.5)*2);
+  for(let i=0;i<9;i++){                                                                             // secondaries
+    const u = .08 + .92*i/8, dir = V3.norm(V3.add(c, V3.mul(a, .05+.12*u)));
+    pushFeather(prims, onArm(u), dir, nW, .35-.05*u, .095, .05, .3+.1*u, ord++);
+  }
+  for(let i=0;i<10;i++){                                                                            // primaries: fan out towards the tip
+    const t = i/9, phi = .1 + .95*Math.pow(t,.85), dir = V3.norm(V3.add(V3.mul(c, Math.cos(phi)), V3.mul(a3, Math.sin(phi))));
+    const len = .32 + .13*Math.sin(t*Math.PI*.9) - (t > .92 ? .03 : 0);
+    const up = V3.axisRot(nW, dir, side*(bend*.8*t + .12*Math.sin(ph)*t));                          // feathers twist open on the upstroke
+    pushFeather(prims, V3.lerp(W, Ht, t*.9), dir, up, len, .075, .06, .5+.2*t, ord++);
+  }
+  for(let row=0;row<2;row++) for(let i=0;i<(row ? 10 : 12);i++){                                     // coverts: short feathers over the arm
+    const u = (i+.5)/(row ? 10 : 12), p = u < .33 ? V3.lerp(S0,E,u*3) : u < .66 ? V3.lerp(E,W,(u-.33)*3) : V3.lerp(W,Ht,(u-.66)*3*.9);
+    const dir = V3.norm(V3.add(c, V3.mul(a, .1))), org = V3.add(p, V3.mul(nW, .012+row*.006));
+    pushFeather(prims, row ? V3.add(org, V3.mul(c,-.03)) : org, dir, nW, row ? .11 : .17, .078, .05, .15+.1*u, ord++);
+  }
+}
+
+function crowModel(f){
+  const ph = f/CROW.NF*Math.PI*2, prims = [];
+  const flap = Math.sin(ph) + .28*Math.sin(2*ph+.5), theta = flap*.95+.12, bend = Math.max(0, Math.cos(ph))*.8, sweep = .22 + .28*Math.max(0, -Math.cos(ph));
+  let ord = 0;
+  for(const side of [-1,1]){ crowWing(prims, side, theta, bend, sweep, ph, ord); ord += 60; }
+  const tailPitch = .05 + flap*.05;                                                                 // tail
+  for(let i=-5;i<=5;i++){
+    const ang = i*.085, d = V3.rotY(V3.rotZ([-1,0,0], tailPitch), ang), up = V3.rotY(V3.rotZ([0,1,0], tailPitch), ang);
+    pushFeather(prims, [-.45,0,i*.012], d, up, .56-.028*Math.abs(i), .09, .04, .35, ord++);
+  }
+  for(const s of [-1,1]){                                                                           // tucked legs
+    const a = [.12,-.15,s*.07], b = [-.06,-.3,s*.075];
+    prims.push({pts:[V3.add(a,[0,0,.012]), V3.add(a,[0,0,-.012]), V3.add(b,[0,0,-.012]), V3.add(b,[0,0,.012])], n:[1,0,0], tone:.1, ord:ord++, leg:true});
+  }
+  prims.push({hull:true, pts:ellipsoidPts([0,0,0], .5,.17,.19), c:[0,0,0], tone:.25, ord:ord++});     // body
+  prims.push({hull:true, pts:ellipsoidPts([.46,.06,0], .2,.11,.1, 70), c:[.46,.06,0], tone:.25, ord:ord++});   // neck
+  prims.push({hull:true, pts:ellipsoidPts([.64,.09,0], .13,.12,.11, 80), c:[.64,.09,0], tone:.25, ord:ord++});  // head
+  for(const bf of BODY_F) pushFeather(prims, bf.p, bf.d, bf.n, bf.len, bf.wid, .1, bf.tone, ord++);
+  for(const hf of HEAD_F) pushFeather(prims, hf.p, hf.d, hf.n, hf.len, hf.wid, .1, hf.tone, ord++);
+  const T = [.94,.075,0], P0 = [.70,.15,0], P1 = [.70,.055,.048], P2 = [.70,.055,-.048];            // beak
+  for(const tri of [[P0,P1,T],[P0,P2,T],[P1,P2,T]]) prims.push({pts:tri, n:V3.norm(V3.cross(V3.sub(tri[1],tri[0]), V3.sub(tri[2],tri[0]))), tone:.05, ord:ord++, beak:true});
+  for(const s of [-1,1]) prims.push({eye:true, c:[.7,.125,s*.088], n:[0,0,s], ord:ord++});
+  return {prims, bob:-flap*.05};
+}
+
+function renderCrowSprite(ox, oy, yaw, model){
+  const g = crowCtx, S = CROW.CELL, cx = ox + S*.5, cy = oy + S*.56, SC = S*.36;
+  const L = V3.norm([-.35,.75,.55]), Hh = V3.norm([L[0],L[1],L[2]+1]);
+  const rot = p => V3.rotX(V3.rotY(V3.rotZ(p, model.bob), -yaw), CROW.PITCH);
+  const items = [];
+  for(const pr of model.prims){
+    if(pr.hull){ items.push({pr, depth:rot(pr.c)[2], P:pr.pts.map(rot)}); }
+    else if(pr.eye){ items.push({pr, depth:rot(pr.c)[2], P:[rot(pr.c)], n:rot(pr.n)}); }
+    else { const P = pr.pts.map(rot); let z = 0; for(const q of P) z += q[2]; items.push({pr, depth:z/P.length + pr.ord*1e-4, P, n:V3.norm(rot(pr.n))}); }
+  }
+  items.sort((p,q) => p.depth - q.depth);
+  const X = p => cx + p[0]*SC, Y = p => cy - p[1]*SC;
+  g.save(); g.beginPath(); g.rect(ox, oy, S, S); g.clip(); g.lineJoin = 'round';
+  for(const it of items){
+    const pr = it.pr;
+    if(pr.hull){                                                                                    // convex hull of the projected ellipsoid
+      const pts = it.P.map(p => [X(p), Y(p)]).sort((a,b) => a[0]-b[0] || a[1]-b[1]), cr = (o,a,b) => (a[0]-o[0])*(b[1]-o[1]) - (a[1]-o[1])*(b[0]-o[0]);
+      const lo = [], up = [];
+      for(const p of pts){ while(lo.length>1 && cr(lo[lo.length-2], lo[lo.length-1], p) <= 0) lo.pop(); lo.push(p); }
+      for(let i=pts.length-1;i>=0;i--){ const p = pts[i]; while(up.length>1 && cr(up[up.length-2], up[up.length-1], p) <= 0) up.pop(); up.push(p); }
+      const hull = lo.slice(0,-1).concat(up.slice(0,-1));
+      let x0 = 1e9, y0 = 1e9, x1 = -1e9, y1 = -1e9; for(const p of hull){ x0 = Math.min(x0,p[0]); y0 = Math.min(y0,p[1]); x1 = Math.max(x1,p[0]); y1 = Math.max(y1,p[1]); }
+      const gr = g.createLinearGradient(x0, y0, x1, y1);
+      gr.addColorStop(0,'#272f48'); gr.addColorStop(.45,'#0c0e16'); gr.addColorStop(1,'#07080c');
+      g.fillStyle = gr; g.beginPath(); hull.forEach((p,i) => i ? g.lineTo(p[0],p[1]) : g.moveTo(p[0],p[1])); g.closePath(); g.fill();
+      continue;
+    }
+    if(pr.eye){ if(it.n[2] > .25){ const p = it.P[0]; g.fillStyle = '#d9a441'; g.beginPath(); g.arc(X(p),Y(p),SC*.024,0,7); g.fill();
+        g.fillStyle = '#050505'; g.beginPath(); g.arc(X(p),Y(p),SC*.014,0,7); g.fill(); g.fillStyle = '#fff'; g.beginPath(); g.arc(X(p)-SC*.007,Y(p)-SC*.007,SC*.005,0,7); g.fill(); } continue; }
+    let n = it.n; const back = n[2] < 0; if(back) n = [-n[0],-n[1],-n[2]];
+    const diff = Math.max(0, V3.dot(n,L)), spec = Math.pow(Math.max(0, V3.dot(n,Hh)), 14), rim = Math.pow(Math.max(0, 1-n[2]), 2.2), tn = pr.tone || 0;
+    let r = 8 + diff*18 + spec*(60+50*tn) + rim*55, gg = 9 + diff*20 + spec*(75+50*tn) + rim*10, b = 15 + diff*30 + spec*(130+60*tn) + rim*20;
+    if(pr.membrane){ r = 7 + rim*40; gg = 8 + rim*8; b = 12 + rim*10; }
+    if(pr.beak || pr.leg){ r = 24 + diff*22; gg = 24 + diff*22; b = 30 + diff*26; }
+    if(back){ r *= .72; gg *= .72; b *= .78; }
+    g.fillStyle = `rgb(${Math.min(255,r)|0},${Math.min(255,gg)|0},${Math.min(255,b)|0})`;
+    g.beginPath(); it.P.forEach((p,i) => i ? g.lineTo(X(p),Y(p)) : g.moveTo(X(p),Y(p))); g.closePath(); g.fill();
+    if(pr.rachis){ const a = rot(pr.rachis[0]), z = rot(pr.rachis[1]);
+      g.strokeStyle = `rgba(${40+spec*120|0},${48+spec*130|0},${72+spec*150|0},.55)`; g.lineWidth = Math.max(.6, SC*.007);
+      g.beginPath(); g.moveTo(X(a),Y(a)); g.lineTo(X(z),Y(z)); g.stroke(); }
+  }
+  g.restore();
+}
+
+// Build the atlas in small time slices so the app stays responsive while it is being created.
+function buildCrowChunk(maxMs){
+  if(crowReady) return;
+  const t0 = performance.now(), total = CROW.NF*CROW.NV;
+  while(crowNext < total && performance.now() - t0 < maxMs){
+    const f = (crowNext / CROW.NV)|0, v = crowNext % CROW.NV;
+    if(crowModelF !== f){ crowModelCache = crowModel(f); crowModelF = f; }
+    renderCrowSprite(f*CROW.CELL, v*CROW.CELL, CROW.YAWS[v], crowModelCache);
+    crowNext++;
+  }
+  if(crowNext >= total){ crowReady = true; crowModelCache = null; console.info('crow atlas ready'); }
+}
+
+// One crow from the atlas. `phase` is the flap cycle position, `view` which pre-rendered angle to use.
+function drawCrowSprite(x, y, ang, S, phase, view, alpha, spd = 0, glide = false){
+  const cell = CROW.CELL, f = glide ? 6 : (((phase % 1) + 1) % 1 * CROW.NF)|0;                     // frame 6 = wings level and slightly raised
+  const left = Math.cos(ang) < 0, base = left ? ang - Math.PI : ang, k = view >= 3 ? .45 : 1;       // head-on views rotate less
+  const len = S*2.6, dw = cell*len/98;                                                               // sprite body length is ~98px of the 160px cell
+  const ghosts = spd > 350 && S > 20 ? 2 : 0;
+  for(let gi=ghosts; gi>=0; gi--){
+    ctx.save(); ctx.translate(x - Math.cos(ang)*gi*S*.45, y - Math.sin(ang)*gi*S*.45);
+    ctx.rotate(base*k); if(left) ctx.scale(-1,1);
+    ctx.globalAlpha = alpha * (gi ? .2/gi : 1);
+    ctx.drawImage(crowAtlas, f*cell, view*cell, cell, cell, -dw/2, -dw*.56, dw, dw);
+    ctx.restore();
+  }
+}
+
+function crowPickView(z){ const r = Math.random(); return r < .3 ? 0 : r < .52 ? 1 : r < .7 ? 2 : r < .7 + .1 + .1*z ? 3 : 4; }   // mostly side views, some head-on
 function spawnCrow(j, e, x, y){
   const z = Math.random();                                                                       // depth: 0 far/small, 1 near/large
   j.crows.push({sx:x, sy:y, t0:e, life:rand(2,3)*(1.15-.4*z), th0:rand(0,Math.PI*2), spin:rand(1.6,3.6)*(Math.random()<.5?-1:1),
-    r0:rand(20,120), rEnd:rand(700,1500)*(.75+.7*z), rise:rand(60,240), size:rand(12,24)*(.55+z), z, ph:rand(0,6), wob:rand(0,6)});
+    r0:rand(20,120), rEnd:rand(700,1500)*(.75+.7*z), rise:rand(60,240), size:rand(12,24)*(.55+z), z, ph:rand(0,6), wob:rand(0,6),
+    fr:rand(2.8,4.2), view:crowPickView(z)});
 }
 function drawSharingan(x,y,r,a,rot){
   ctx.save(); ctx.translate(x,y); ctx.globalAlpha = a;
@@ -846,7 +1026,7 @@ function drawJutsus(dt, now){
       if(e < 1.1) drawSharingan(W/2, H*.3, 110+e*60, Math.max(0,1-e/1.1), e*5);
       drawKeyed(e, d);                                                                        // your green-screen clip, if you loaded one
       if(!j.burst && e > .12){ j.burst = true; for(let q=0;q<26;q++) spawnCrow(j, e, org[0]+rand(-60,60), org[1]+rand(-90,90)); }
-      if(rising && vz > .02 && vz < .98 && j.crows.length < 170){                            // crows are born exactly where the body is dissolving
+      if(rising && vz > .02 && vz < .98 && j.crows.length < maxCrows){                            // crows are born exactly where the body is dissolving
         const n = Math.floor(70*dt*(keyReady ? .5 : 1) + Math.random());
         for(let q=0;q<n;q++){
           const pt = frontPts.length ? frontPts[(Math.random()*frontPts.length)|0] : personPts.length ? personPts[(Math.random()*personPts.length)|0] : [org[0]+rand(-90,90), org[1]+rand(-120,120)];
@@ -866,7 +1046,9 @@ function drawJutsus(dt, now){
           return [c.sx+Math.cos(th)*r + Math.sin(e*4+c.wob)*6*(1-uu), c.sy+Math.sin(th)*r*.7 - uu*c.rise]; };
         const [x1,y1] = pos(u), [x2,y2] = pos(Math.min(1,u+.02));
         const spd = Math.hypot(x2-x1,y2-y1)/(.02*c.life);
-        drawCrow(x1,y1, Math.atan2(y2-y1,x2-x1), c.size*(.6+1.2*u), e*22 + c.ph, (.7+.3*c.z)*(u > .85 ? (1-u)/.15 : u < .08 ? u/.08 : 1), spd);
+        const hd = Math.atan2(y2-y1,x2-x1), sz = c.size*(.6+1.2*u), al = (.7+.3*c.z)*(u > .85 ? (1-u)/.15 : u < .08 ? u/.08 : 1);
+        if(crowReady) drawCrowSprite(x1,y1,hd, sz, e*c.fr + c.ph, c.view, al, spd, Math.sin(e*.8 + c.ph*3) > .6);   // real flap cycle, with the odd glide
+        else drawCrow(x1,y1,hd, sz, e*22 + c.ph, al, spd);
       }
     }
 
@@ -929,6 +1111,8 @@ let recognizer, last = performance.now(), lastVideoTime = -1, result = null;
 function frameInner(){
   const now = performance.now(); frameNow = now;
   const dt = Math.min(.05, (now-last)/1000); last = now;
+  avgDt += (dt-avgDt)*.05; maxCrows = avgDt > .03 ? 90 : avgDt > .022 ? 130 : 170;   // fewer crows on slow machines
+  if(!crowReady) buildCrowChunk(5);
 
   if(video.readyState >= 2 && video.currentTime !== lastVideoTime){
     lastVideoTime = video.currentTime;
@@ -1036,7 +1220,7 @@ document.getElementById('go').onclick = async () => {
   hud.textContent = 'Starting…';
   try { await init(); } catch(e){ hud.textContent = 'Error: ' + e.message; console.error(e); }
 };
-window.fx = {segStats(){ return {ready:!!segmenter, test:!!(segmenter&&segmenter.test), masks:maskCount, plateTicks}; }, loadKeyBlob(b,m){ if(m!==undefined) keyMode = m; return setKeyClip(b,false); }, resetPlate(){ plateCtx.clearRect(0,0,640,360); tinyCtx.clearRect(0,0,64,36); plateTicks=0; }, testPerson(cx,cy,rx,ry){ segmenter = {test:true}; maskCtx.clearRect(0,0,SW,SH); maskCtx.fillStyle='#000'; maskCtx.beginPath(); maskCtx.ellipse(cx/4,cy/4,rx/4,ry/4,0,0,7); maskCtx.fill(); personPts=[]; for(let i=0;i<800;i++){ const a=Math.random()*6.28, r=Math.sqrt(Math.random()); personPts.push([cx+Math.cos(a)*rx*r, cy+Math.sin(a)*ry*r]); } personCenter=[cx,cy]; for(let y=0;y<LH;y++) for(let x=0;x<LW;x++){ const px=(x+.5)*8, py=(y+.5)*8, inside=((px-cx)/rx)**2+((py-cy)/ry)**2<=1; personLow[y*LW+x]=inside?1:0; personDil[y*LW+x]=inside?1:0; } }, jutsuAge(){ return jutsus[0] ? (performance.now()-jutsus[0].t0)/1000 : -1; }, holdHand(x,y,size){ setInterval(()=>{ lastHand = {x,y,size,t:performance.now()}; },30); }, startJutsu, COMBOS, jutsus, spawn, testBlast(){ charge = {t:2.5,size0:100,lost:0,x:W/2,y:H/2}; fireBlast(); }};
+window.fx = {crowBuildAll(){ while(!crowReady) buildCrowChunk(1000); }, crowSheet(frames, views, cell){ const c = mk(frames.length*cell, views.length*cell), x = c.getContext('2d'); x.fillStyle='#4b5d73'; x.fillRect(0,0,c.width,c.height); frames.forEach((f,i)=>views.forEach((v,j)=>x.drawImage(crowAtlas, f*CROW.CELL, v*CROW.CELL, CROW.CELL, CROW.CELL, i*cell, j*cell, cell, cell))); return c.toDataURL('image/png'); }, segStats(){ return {ready:!!segmenter, test:!!(segmenter&&segmenter.test), masks:maskCount, plateTicks}; }, loadKeyBlob(b,m){ if(m!==undefined) keyMode = m; return setKeyClip(b,false); }, resetPlate(){ plateCtx.clearRect(0,0,640,360); tinyCtx.clearRect(0,0,64,36); plateTicks=0; }, testPerson(cx,cy,rx,ry){ segmenter = {test:true}; maskCtx.clearRect(0,0,SW,SH); maskCtx.fillStyle='#000'; maskCtx.beginPath(); maskCtx.ellipse(cx/4,cy/4,rx/4,ry/4,0,0,7); maskCtx.fill(); personPts=[]; for(let i=0;i<800;i++){ const a=Math.random()*6.28, r=Math.sqrt(Math.random()); personPts.push([cx+Math.cos(a)*rx*r, cy+Math.sin(a)*ry*r]); } personCenter=[cx,cy]; for(let y=0;y<LH;y++) for(let x=0;x<LW;x++){ const px=(x+.5)*8, py=(y+.5)*8, inside=((px-cx)/rx)**2+((py-cy)/ry)**2<=1; personLow[y*LW+x]=inside?1:0; personDil[y*LW+x]=inside?1:0; } }, jutsuAge(){ return jutsus[0] ? (performance.now()-jutsus[0].t0)/1000 : -1; }, holdHand(x,y,size){ setInterval(()=>{ lastHand = {x,y,size,t:performance.now()}; },30); }, startJutsu, COMBOS, jutsus, spawn, testBlast(){ charge = {t:2.5,size0:100,lost:0,x:W/2,y:H/2}; fireBlast(); }};
 </script>
 </body>
 </html>
