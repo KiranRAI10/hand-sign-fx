@@ -950,17 +950,19 @@ function drawCrowSprite(x, y, ang, S, phase, view, alpha, spd = 0, glide = false
   }
 }
 
-function spawnReturnCrow(j, e, x, y){                                                           // a crow that flies in and becomes part of you again
-  const z = Math.random();
-  j.crows.push({ret:true, sx:x, sy:y, t0:e, life:rand(1,1.7), th0:rand(0,Math.PI*2), spin:rand(1.2,3)*(Math.random()<.5?-1:1),
-    rEnd:rand(500,1300)*(.8+.5*z), rise:rand(40,200), size:rand(12,24)*(.55+z), z, ph:rand(0,6), wob:rand(0,6), fr:rand(3,4.4), view:crowPickView(z)});
-}
 function crowPickView(z){ const r = Math.random(); return r < .3 ? 0 : r < .52 ? 1 : r < .7 ? 2 : r < .7 + .1 + .1*z ? 3 : 4; }   // mostly side views, some head-on
-function spawnCrow(j, e, x, y){
-  const z = Math.random();                                                                       // depth: 0 far/small, 1 near/large
-  j.crows.push({sx:x, sy:y, t0:e, life:rand(2,3)*(1.15-.4*z), th0:rand(0,Math.PI*2), spin:rand(1.6,3.6)*(Math.random()<.5?-1:1),
-    r0:rand(20,120), rEnd:rand(700,1500)*(.75+.7*z), rise:rand(60,240), size:rand(12,24)*(.55+z), z, ph:rand(0,6), wob:rand(0,6),
-    fr:rand(2.8,4.2), view:crowPickView(z)});
+// Every crow flies the same kind of path: a vortex around the person that spirals outwards and is carried off by one shared "wind".
+// Crows that come back fly that exact path in reverse, so the flock swirls back in and lands on your outline.
+function spawnCrow(j, e, x, y, ret = false){
+  if(!j.dir){ j.dir = Math.random() < .5 ? -1 : 1; }
+  const C = j.org || [x,y], dx = x-C[0], dy = (y-C[1])/.7, z = Math.pow(Math.random(), 1.35);          // depth: 0 far/small, 1 near/large (most are far)
+  j.crows.push({ret, cx:C[0], cy:C[1], t0:e, life:ret ? rand(1.1,1.8) : rand(2,3.1)*(1.15-.4*z), th0:Math.atan2(dy,dx), r0:Math.hypot(dx,dy),
+    spin:j.dir*rand(1.3,2.3), rEnd:rand(650,1500)*(.7+.6*z), rise:rand(80,300), wind:rand(.5,1)*j.dir*-1, size:rand(12,24)*(.5+z), z,
+    ph:rand(0,6), wob:rand(0,6), fr:rand(2.8,4.2), view:crowPickView(z)});
+}
+function crowPos(c, e, uu){
+  const r = c.r0 + c.rEnd*Math.pow(uu,1.5), th = c.th0 + c.spin*uu;
+  return [c.cx + Math.cos(th)*r + c.wind*520*uu*uu + Math.sin(e*4+c.wob)*5*(1-uu), c.cy + Math.sin(th)*r*.7 - uu*c.rise];
 }
 function drawSharingan(x,y,r,a,rot){
   ctx.save(); ctx.translate(x,y); ctx.globalAlpha = a;
@@ -1057,9 +1059,12 @@ function drawJutsus(dt, now){
     }
 
     else if(j.type==='crows'){
-      const org = personCenter || [j.sx, j.sy], vz = vanishAmount(e, d), rising = vz > j.lastV; j.lastV = vz;
+      const org = personCenter || [j.sx, j.sy], vz = vanishAmount(e, d), rising = vz > j.lastV; j.lastV = vz; j.org = org;
       const env = Math.max(0, Math.min(1, e/.8, (d-e)/1.2));
-      ctx.fillStyle=`rgba(25,0,0,${.26*env})`; ctx.fillRect(0,0,W,H);                       // blood-red dusk + vignette
+      ctx.fillStyle=`rgba(30,0,0,${.34*env})`; ctx.fillRect(0,0,W,H);
+      { const mx = W*.8, my = H*.2, mg = ctx.createRadialGradient(mx,my,10,mx,my,230);                 // blood-red moon
+        mg.addColorStop(0,`rgba(255,120,90,${.9*env})`); mg.addColorStop(.18,`rgba(230,40,30,${.6*env})`); mg.addColorStop(1,'rgba(120,0,0,0)');
+        ctx.fillStyle = mg; ctx.fillRect(mx-240,my-240,480,480); }                       // blood-red dusk + vignette
       const vg = ctx.createRadialGradient(W/2,H/2,H*.35,W/2,H/2,H*.95);
       vg.addColorStop(0,'rgba(0,0,0,0)'); vg.addColorStop(1,`rgba(35,0,0,${.7*env})`); ctx.fillStyle = vg; ctx.fillRect(0,0,W,H);
       const bt = Math.min(1,e/.45);
@@ -1072,17 +1077,25 @@ function drawJutsus(dt, now){
       drawKeyed(e, d);                                                                        // your green-screen clip, if you loaded one
       if(!j.burst && e > .12){ j.burst = true; for(let q=0;q<26;q++) spawnCrow(j, e, org[0]+rand(-60,60), org[1]+rand(-90,90)); }
       if(rising && vz > .02 && vz < .98 && j.crows.length < maxCrows){                            // crows are born exactly where the body is dissolving
-        const n = Math.floor(70*dt*(keyReady ? .5 : 1) + Math.random());
+        const n = Math.floor(150*dt*(keyReady ? .5 : 1) + Math.random());
         for(let q=0;q<n;q++){
           const pt = frontPts.length ? frontPts[(Math.random()*frontPts.length)|0] : personPts.length ? personPts[(Math.random()*personPts.length)|0] : [org[0]+rand(-90,90), org[1]+rand(-120,120)];
           spawnCrow(j, e, pt[0], pt[1]);
         }
       }
-      if(!rising && vz > .03 && vz < .97 && j.crows.length < maxCrows + 40){                // reforming: crows fly back and settle into your outline
-        const n = Math.floor(80*dt*(keyReady ? .5 : 1) + Math.random());
+      if(vz >= .97 && e < d-2.7 && j.crows.length < maxCrows){                              // while you are gone the flock keeps circling where you stood
+        const n = Math.floor(60*dt + Math.random());
+        for(let q=0;q<n;q++) spawnCrow(j, e, org[0]+rand(-80,80), org[1]+rand(-120,120));
+      }
+      if(!j.end && e > d-.15){ j.end = true; flash = Math.max(flash,.35); addShake(7,.35);                // landing burst
+        for(let q=0;q<26;q++){ const a = rand(0,6.28), sp = rand(60,260);
+          spawn({x:org[0]+rand(-60,60),y:org[1]+rand(-100,100),vx:Math.cos(a)*sp,vy:Math.sin(a)*sp-60,life:rand(.7,1.4),size:rand(20,46),dark:true,drag:.95});
+          if(q%2) spawn({x:org[0]+rand(-60,60),y:org[1]+rand(-100,100),vx:Math.cos(a)*sp,vy:Math.sin(a)*sp-40,ay:60,life:rand(1,2),size:rand(6,11),shape:'feather',rot:rand(0,6),vr:rand(-5,5),drag:.97}); } }
+      if(!rising && vz > .03 && vz < .97 && j.crows.length < maxCrows + 70){                // reforming: crows fly back and settle into your outline
+        const n = Math.floor(170*dt*(keyReady ? .5 : 1) + Math.random());
         for(let q=0;q<n;q++){
           const pt = frontPts.length ? frontPts[(Math.random()*frontPts.length)|0] : personPts.length ? personPts[(Math.random()*personPts.length)|0] : [org[0]+rand(-90,90), org[1]+rand(-120,120)];
-          spawnReturnCrow(j, e, pt[0], pt[1]);
+          spawnCrow(j, e, pt[0], pt[1], true);
         }
       }
       if(frontPts.length && vz > .02 && vz < .98){
@@ -1094,13 +1107,11 @@ function drawJutsus(dt, now){
       j.crows.sort((a,b) => a.z - b.z);                                                       // far crows first, near crows on top
       for(const c of j.crows){
         const u = (e-c.t0)/c.life; if(u < 0) continue;
-        const pos = (uu) => { if(c.ret){ const s = 1-uu, r = c.rEnd*s*s;
-            return [c.sx+Math.cos(c.th0+c.spin*s)*r + Math.sin(e*4+c.wob)*5*s, c.sy+Math.sin(c.th0+c.spin*s)*r*.7 - s*c.rise*.4]; }
-          const r = c.r0*uu + uu*uu*c.rEnd, th = c.th0 + c.spin*uu;
-          return [c.sx+Math.cos(th)*r + Math.sin(e*4+c.wob)*6*(1-uu), c.sy+Math.sin(th)*r*.7 - uu*c.rise]; };
+        const pos = uu => crowPos(c, e, c.ret ? 1-uu : uu);
         const [x1,y1] = pos(u), [x2,y2] = pos(Math.min(1,u+.02));
         const spd = Math.hypot(x2-x1,y2-y1)/(.02*c.life);
         const hd = Math.atan2(y2-y1,x2-x1), sz = c.size*(c.ret ? 1.7-.8*u : .6+1.2*u), al = (.7+.3*c.z)*(u > (c.ret ? .88 : .85) ? (1-u)/(c.ret ? .12 : .15) : u < .08 ? u/.08 : 1);
+        if(c.z > .6 && Math.random() < .1) spawn({x:x1,y:y1,vx:rand(-20,20),vy:rand(-30,10),life:rand(.4,.8),size:sz*.3,dark:true,drag:.96});   // smoky trail
         if(crowReady) drawCrowSprite(x1,y1,hd, sz, e*c.fr + c.ph, c.view, al, spd, Math.sin(e*.8 + c.ph*3) > .6);   // real flap cycle, with the odd glide
         else drawCrow(x1,y1,hd, sz, e*22 + c.ph, al, spd);
       }
@@ -1165,7 +1176,7 @@ let recognizer, last = performance.now(), lastVideoTime = -1, result = null;
 function frameInner(){
   const now = performance.now(); frameNow = now;
   const dt = Math.min(.05, (now-last)/1000); last = now;
-  avgDt += (dt-avgDt)*.05; maxCrows = avgDt > .03 ? 90 : avgDt > .022 ? 130 : 170;   // fewer crows on slow machines
+  avgDt += (dt-avgDt)*.05; maxCrows = avgDt > .03 ? 120 : avgDt > .022 ? 190 : 270;   // fewer crows on slow machines
   if(!crowReady) buildCrowChunk(5);
 
   if(video.readyState >= 2 && video.currentTime !== lastVideoTime){

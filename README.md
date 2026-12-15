@@ -38,3 +38,5 @@ The crows are procedural 3D models (body, head, beak, 11 tail feathers, ~30 indi
 
 **Sound:** crow calls are synthesized (pulsed sawtooth + noise, formant filters, light echo), so nothing is bundled. For real recordings, press **🔉 Crow sound** and load your own clip (use CC0/licensed audio only); it replaces the synthesized calls and is remembered in your browser.
 After the crows vanish you, a second flock flies back in and re-forms your image.
+
+**Itachi look:** the flock moves as one swirling river (shared vortex and wind, denser far crows, smoky trails) under a blood-red moon. While you are gone it keeps circling where you stood, then flies the same path in reverse to re-form you, ending with a feather-and-smoke burst.
