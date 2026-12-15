@@ -876,7 +876,7 @@ const LABELS = {Open_Palm:'✋ Open palm',Closed_Fist:'✊ Fist',Victory:'✌️
 let primaryHi = 0, segCount = 0, lastGrade = 0;
 let recognizer, last = performance.now(), lastVideoTime = -1, result = null;
 
-function frame(){
+function frameInner(){
   const now = performance.now(); frameNow = now;
   const dt = Math.min(.05, (now-last)/1000); last = now;
 
@@ -930,9 +930,19 @@ function frame(){
   if(flash > 0){ ctx.fillStyle = `rgba(255,255,255,${Math.min(1,flash)})`; ctx.fillRect(0,0,W,H); flash -= dt*2.2; }
   if(shakeT > 0){ shakeT -= dt; const m = shakeMag*Math.max(0,shakeT/.7+.2); stageEl.style.translate = `${rand(-m,m)}px ${rand(-m,m)}px`; if(shakeT <= 0) shakeMag = 0; }
   else stageEl.style.translate = '0 0';
+}
+let lastErr = '';
+function frame(){
+  try { frameInner(); }
+  catch(e){                                    // never let one bad frame silently kill the loop
+    const m = (e && e.message) || String(e);
+    if(m !== lastErr){ lastErr = m; console.error(e); }
+    hud.textContent = '⚠ ' + m;
+  }
   requestAnimationFrame(frame);
 }
 
+const withTimeout = (p, ms, what) => Promise.race([p, new Promise((_, rej) => setTimeout(() => rej(new Error(what + ' timed out after ' + ms/1000 + 's')), ms))]);
 async function init(){
   if(!navigator.mediaDevices?.getUserMedia){
     throw new Error('Camera API unavailable. Open via http://localhost:8000 (or https), not a file:// path or an embedded preview.');
@@ -953,16 +963,23 @@ async function init(){
     baseOptions:{modelAssetPath:"./model/gesture_recognizer.task", delegate},
     runningMode:"VIDEO", numHands:2,
   });
-  try { recognizer = await make("GPU"); }
-  catch(e){ console.warn("GPU failed, using CPU", e); recognizer = await make("CPU"); }
-  try {
-    segmenter = await ImageSegmenter.createFromOptions(fileset, {
+  try { recognizer = await withTimeout(make("GPU"), 20000, 'GPU hand model'); }
+  catch(e){
+    console.warn("GPU failed, using CPU", e); hud.textContent = 'Loading hand model (CPU)…';
+    recognizer = await withTimeout(make("CPU"), 40000, 'CPU hand model');
+  }
+  hud.textContent = 'Show a hand sign';
+  requestAnimationFrame(frame);                                      // hands work right away
+  // The person segmenter (only needed for the Itachi vanish) loads in the background and can never block the app.
+  withTimeout(ImageSegmenter.createFromOptions(fileset, {
       baseOptions:{modelAssetPath:"./model/selfie_segmenter.tflite", delegate:"CPU"},
-      runningMode:"VIDEO", outputConfidenceMasks:true, outputCategoryMask:false });
-  } catch(e){ console.warn('Segmenter unavailable – Itachi effect will not hide your body', e); }
-  requestAnimationFrame(frame);
+      runningMode:"VIDEO", outputConfidenceMasks:true, outputCategoryMask:false }), 20000, 'person segmenter')
+    .then(sg => { segmenter = sg; console.info('segmenter ready'); })
+    .catch(e => console.warn('Segmenter unavailable – Itachi effect will not hide your body', e));
 }
 
+addEventListener('unhandledrejection', e => { hud.textContent = 'Error: ' + ((e.reason && e.reason.message) || e.reason); });
+addEventListener('error', e => { hud.textContent = 'Error: ' + e.message; });
 document.getElementById('go').onclick = async () => {
   audioInit();
   document.getElementById('start').remove();
