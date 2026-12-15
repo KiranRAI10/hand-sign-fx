@@ -1,0 +1,285 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Hand Sign FX</title>
+<style>
+  html,body{margin:0;height:100%;background:#05060a;color:#fff;font-family:system-ui,sans-serif;overflow:hidden}
+  #stage{position:absolute;left:50%;top:50%;transform:translate(-50%,-50%);
+         width:min(100vw,calc(100vh*16/9));aspect-ratio:16/9;background:#000}
+  video,canvas{position:absolute;inset:0;width:100%;height:100%;transform:scaleX(-1)}
+  video{object-fit:fill;filter:brightness(.55) saturate(.8)}
+  #hud{position:absolute;left:12px;top:12px;font-size:14px;line-height:1.5;text-shadow:0 1px 4px #000;z-index:5}
+  #legend{position:absolute;right:12px;top:12px;font-size:13px;line-height:1.7;text-align:right;text-shadow:0 1px 4px #000;z-index:5;opacity:.85}
+  #start{position:absolute;inset:0;z-index:10;display:flex;flex-direction:column;gap:14px;align-items:center;justify-content:center;background:#05060aee}
+  #start button{font-size:18px;padding:14px 28px;border:0;border-radius:999px;background:#7cf;color:#012;cursor:pointer;font-weight:700}
+</style>
+</head>
+<body>
+<div id="stage">
+  <video id="cam" playsinline muted></video>
+  <canvas id="fx" width="1280" height="720"></canvas>
+  <div id="hud">Loading…</div>
+  <div id="legend">
+    ✋ Open palm – energy burst<br>
+    ✊ Fist – fire<br>
+    ✌️ Victory – lightning<br>
+    ☝️ Point up – light trail<br>
+    👍 Thumb up – confetti<br>
+    🤟 I love you – hearts<br>
+    👎 Thumb down – dark smoke
+  </div>
+</div>
+<div id="start">
+  <h1>Hand Sign FX</h1>
+  <div>Show a hand sign to the camera. Video never leaves your device.</div>
+  <button id="go">Start camera</button>
+</div>
+
+<script type="module">
+import {GestureRecognizer, FilesetResolver} from "./lib/vision_bundle.mjs";
+
+const W = 1280, H = 720;
+const video = document.getElementById('cam');
+const canvas = document.getElementById('fx');
+const ctx = canvas.getContext('2d');
+const hud = document.getElementById('hud');
+
+// ---------- particle system ----------
+const parts = [];
+const rand = (a, b) => a + Math.random() * (b - a);
+function spawn(p){ parts.push(Object.assign({x:0,y:0,vx:0,vy:0,ax:0,ay:0,life:1,age:0,size:6,grow:0,hue:0,sat:100,lum:60,drag:1,shape:'dot',rot:0,vr:0}, p)); }
+
+function updateParticles(dt){
+  for(let i = parts.length-1; i >= 0; i--){
+    const p = parts[i];
+    p.age += dt;
+    if(p.age >= p.life){ parts.splice(i,1); continue; }
+    p.vx = (p.vx + p.ax*dt) * Math.pow(p.drag, dt*60);
+    p.vy = (p.vy + p.ay*dt) * Math.pow(p.drag, dt*60);
+    p.x += p.vx*dt; p.y += p.vy*dt;
+    p.size += p.grow*dt; p.rot += p.vr*dt;
+  }
+  if(parts.length > 4000) parts.splice(0, parts.length-4000);
+}
+
+function heartPath(s){
+  ctx.beginPath();
+  ctx.moveTo(0, s*.3);
+  ctx.bezierCurveTo(-s, -s*.4, -s*.5, -s, 0, -s*.4);
+  ctx.bezierCurveTo(s*.5, -s, s, -s*.4, 0, s*.3);
+  ctx.closePath();
+}
+
+function drawParticles(){
+  ctx.globalCompositeOperation = 'lighter';
+  for(const p of parts){
+    const t = p.age / p.life;
+    const a = Math.max(0, 1 - t);
+    const col = `hsla(${p.hue},${p.sat}%,${p.lum}%,${a})`;
+    ctx.fillStyle = col; ctx.strokeStyle = col;
+    if(p.shape === 'dot'){
+      const r = Math.max(.5, p.size * (1 - t*.5));
+      const g = ctx.createRadialGradient(p.x,p.y,0,p.x,p.y,r);
+      g.addColorStop(0, `hsla(${p.hue},${p.sat}%,${Math.min(95,p.lum+25)}%,${a})`);
+      g.addColorStop(1, `hsla(${p.hue},${p.sat}%,${p.lum}%,0)`);
+      ctx.fillStyle = g;
+      ctx.beginPath(); ctx.arc(p.x,p.y,r,0,7); ctx.fill();
+    } else if(p.shape === 'heart'){
+      ctx.save(); ctx.translate(p.x,p.y); ctx.rotate(p.rot); heartPath(p.size); ctx.fill(); ctx.restore();
+    } else if(p.shape === 'rect'){
+      ctx.save(); ctx.translate(p.x,p.y); ctx.rotate(p.rot);
+      ctx.fillRect(-p.size/2,-p.size/4,p.size,p.size/2); ctx.restore();
+    }
+  }
+  ctx.globalCompositeOperation = 'source-over';
+}
+
+// ---------- effects ----------
+const px = (lm) => ({x: lm.x*W, y: lm.y*H});
+const palm = (lms) => {
+  const ids = [0,5,9,13,17]; let x=0,y=0;
+  for(const i of ids){ x+=lms[i].x; y+=lms[i].y; }
+  return {x: x/5*W, y: y/5*H};
+};
+const handSize = (lms) => Math.hypot((lms[0].x-lms[9].x)*W, (lms[0].y-lms[9].y)*H);
+
+function bolt(x1,y1,x2,y2,seg=12,jag=26){
+  const pts=[[x1,y1]];
+  for(let i=1;i<seg;i++){
+    const t=i/seg;
+    pts.push([x1+(x2-x1)*t+rand(-jag,jag), y1+(y2-y1)*t+rand(-jag,jag)]);
+  }
+  pts.push([x2,y2]);
+  return pts;
+}
+function strokeBolt(pts, color, width){
+  ctx.beginPath();
+  pts.forEach((p,i)=> i ? ctx.lineTo(p[0],p[1]) : ctx.moveTo(p[0],p[1]));
+  ctx.strokeStyle=color; ctx.lineWidth=width; ctx.lineJoin='round'; ctx.stroke();
+}
+
+const trails = new Map();   // handIndex -> [{x,y,t}]
+const oneShot = new Map();  // handIndex -> last gesture (for burst-once effects)
+const rings = [];           // expanding shockwaves
+const bolts = [];           // lightning drawn this frame
+
+const effects = {
+  Open_Palm(lms, hi, dt){
+    const c = palm(lms), s = handSize(lms);
+    for(let i=0;i<10;i++){
+      const a = rand(0, Math.PI*2), v = rand(120, 420);
+      spawn({x:c.x,y:c.y,vx:Math.cos(a)*v,vy:Math.sin(a)*v,life:rand(.5,1.1),size:rand(5,12),hue:rand(180,215),drag:.96});
+    }
+    if(Math.random() < dt*3) rings.push({x:c.x,y:c.y,r:s*.4,age:0,hue:195});
+  },
+  Closed_Fist(lms){
+    const c = palm(lms), s = handSize(lms);
+    for(let i=0;i<14;i++){
+      spawn({x:c.x+rand(-s*.4,s*.4),y:c.y+rand(-s*.3,s*.1),vx:rand(-40,40),vy:rand(-260,-120),
+             ay:-120,life:rand(.5,1.1),size:rand(14,30),hue:rand(5,45),drag:.97});
+    }
+    for(let i=0;i<2;i++) spawn({x:c.x+rand(-s*.3,s*.3),y:c.y-s*.4,vx:rand(-80,80),vy:rand(-420,-250),
+             life:rand(.5,1),size:rand(2,4),hue:50,lum:75});
+  },
+  Victory(lms){
+    const a = px(lms[8]), b = px(lms[12]);
+    const far = {x:(a.x+b.x)/2, y:(a.y+b.y)/2};
+    for(let k=0;k<3;k++){
+      const ang = rand(0,Math.PI*2), len = rand(120,320);
+      bolts.push(bolt(a.x,a.y,b.x,b.y,6,10));
+      bolts.push(bolt(far.x,far.y,far.x+Math.cos(ang)*len,far.y+Math.sin(ang)*len,10,28));
+    }
+    for(let i=0;i<8;i++){
+      const ang=rand(0,Math.PI*2), v=rand(80,360);
+      spawn({x:far.x,y:far.y,vx:Math.cos(ang)*v,vy:Math.sin(ang)*v,life:rand(.2,.5),size:rand(3,7),hue:rand(200,260),lum:75});
+    }
+  },
+  Pointing_Up(lms, hi){
+    const tip = px(lms[8]);
+    let tr = trails.get(hi); if(!tr){ tr=[]; trails.set(hi,tr); }
+    tr.push({x:tip.x,y:tip.y,t:performance.now()});
+    for(let i=0;i<4;i++){
+      spawn({x:tip.x,y:tip.y,vx:rand(-50,50),vy:rand(-50,50),life:rand(.4,.8),size:rand(5,10),hue:(performance.now()/8)%360,drag:.94});
+    }
+  },
+  Thumb_Up(lms, hi){
+    if(oneShot.get(hi) === 'Thumb_Up') return;
+    const c = px(lms[4]);
+    for(let i=0;i<160;i++){
+      const a=rand(-Math.PI,0), v=rand(200,800);
+      spawn({x:c.x,y:c.y,vx:Math.cos(a)*v,vy:Math.sin(a)*v,ay:700,life:rand(1.2,2.2),size:rand(8,16),hue:rand(0,360),
+             shape:'rect',rot:rand(0,6),vr:rand(-10,10),drag:.985});
+    }
+  },
+  ILoveYou(lms){
+    const c = palm(lms), s = handSize(lms);
+    for(let i=0;i<3;i++){
+      spawn({x:c.x+rand(-s*.6,s*.6),y:c.y-s*.2,vx:rand(-50,50),vy:rand(-220,-120),life:rand(1,1.8),size:rand(12,28),
+             hue:rand(330,355),lum:62,shape:'heart',rot:rand(-.4,.4),vr:rand(-1,1),drag:.99});
+    }
+  },
+  Thumb_Down(lms){
+    const c = palm(lms), s = handSize(lms);
+    for(let i=0;i<10;i++){
+      spawn({x:c.x+rand(-s*.5,s*.5),y:c.y,vx:rand(-60,60),vy:rand(40,140),life:rand(.8,1.6),size:rand(18,40),
+             hue:rand(265,290),sat:60,lum:35,drag:.98,grow:20});
+    }
+  },
+};
+
+function drawTrails(){
+  const now = performance.now();
+  ctx.globalCompositeOperation = 'lighter';
+  for(const [hi, tr] of trails){
+    while(tr.length && now - tr[0].t > 700) tr.shift();
+    if(tr.length < 2){ if(!tr.length) trails.delete(hi); continue; }
+    for(let i=1;i<tr.length;i++){
+      const age = (now - tr[i].t)/700;
+      ctx.strokeStyle = `hsla(${(now/8 + i*3)%360},100%,65%,${1-age})`;
+      ctx.lineWidth = 14*(1-age)+2; ctx.lineCap='round';
+      ctx.beginPath(); ctx.moveTo(tr[i-1].x,tr[i-1].y); ctx.lineTo(tr[i].x,tr[i].y); ctx.stroke();
+    }
+  }
+  ctx.globalCompositeOperation = 'source-over';
+}
+
+function drawRings(dt){
+  ctx.globalCompositeOperation = 'lighter';
+  for(let i=rings.length-1;i>=0;i--){
+    const r = rings[i]; r.age += dt; r.r += 600*dt;
+    const a = 1 - r.age/.9;
+    if(a <= 0){ rings.splice(i,1); continue; }
+    ctx.strokeStyle = `hsla(${r.hue},100%,70%,${a})`; ctx.lineWidth = 6*a+1;
+    ctx.beginPath(); ctx.arc(r.x,r.y,r.r,0,7); ctx.stroke();
+  }
+  ctx.globalCompositeOperation = 'source-over';
+}
+
+function drawBolts(){
+  ctx.globalCompositeOperation = 'lighter';
+  ctx.shadowColor = '#7af'; ctx.shadowBlur = 24;
+  for(const b of bolts){ strokeBolt(b,'rgba(120,170,255,.8)',6); strokeBolt(b,'#fff',2); }
+  ctx.shadowBlur = 0;
+  ctx.globalCompositeOperation = 'source-over';
+  bolts.length = 0;
+}
+
+// ---------- main loop ----------
+const LABELS = {Open_Palm:'✋ Open palm',Closed_Fist:'✊ Fist',Victory:'✌️ Victory',Pointing_Up:'☝️ Pointing',
+                Thumb_Up:'👍 Thumb up',Thumb_Down:'👎 Thumb down',ILoveYou:'🤟 I love you'};
+let recognizer, last = performance.now(), lastVideoTime = -1, result = null;
+
+function frame(){
+  const now = performance.now();
+  const dt = Math.min(.05, (now-last)/1000); last = now;
+
+  if(video.readyState >= 2 && video.currentTime !== lastVideoTime){
+    lastVideoTime = video.currentTime;
+    result = recognizer.recognizeForVideo(video, now);
+  }
+
+  ctx.clearRect(0,0,W,H);
+  const seen = [];
+  if(result && result.landmarks){
+    result.landmarks.forEach((lms, hi) => {
+      const g = result.gestures[hi]?.[0];
+      if(!g || g.score < .6 || g.categoryName === 'None'){ oneShot.delete(hi); return; }
+      effects[g.categoryName]?.(lms, hi, dt);
+      oneShot.set(hi, g.categoryName);
+      seen.push(LABELS[g.categoryName] || g.categoryName);
+    });
+    for(const k of [...oneShot.keys()]) if(k >= result.landmarks.length) oneShot.delete(k);
+  }
+  hud.textContent = seen.length ? seen.join('  +  ') : 'Show a hand sign';
+
+  updateParticles(dt);
+  drawRings(dt);
+  drawTrails();
+  drawParticles();
+  drawBolts();
+  requestAnimationFrame(frame);
+}
+
+async function init(){
+  hud.textContent = 'Loading hand model…';
+  const fileset = await FilesetResolver.forVisionTasks("./lib");
+  const make = (delegate) => GestureRecognizer.createFromOptions(fileset, {
+    baseOptions:{modelAssetPath:"./model/gesture_recognizer.task", delegate},
+    runningMode:"VIDEO", numHands:2,
+  });
+  try { recognizer = await make("GPU"); }
+  catch(e){ console.warn("GPU failed, using CPU", e); recognizer = await make("CPU"); }
+  const stream = await navigator.mediaDevices.getUserMedia({video:{width:1280,height:720,facingMode:'user'}});
+  video.srcObject = stream; await video.play();
+  requestAnimationFrame(frame);
+}
+
+document.getElementById('go').onclick = async () => {
+  document.getElementById('start').remove();
+  try { await init(); } catch(e){ hud.textContent = 'Error: ' + e.message; console.error(e); }
+};
+</script>
+</body>
+</html>
