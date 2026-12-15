@@ -346,6 +346,7 @@ const COMBOS = [
 ];
 let seq = [], seqTime = 0, cand = {name:null, since:0}, lastPushed = null;
 const jutsus = [], blasts = [];
+let frameNow = performance.now();   // the current frame's clock; effects started mid-frame use it so elapsed time is never negative
 let banner = null, shakeT = 0, shakeMag = 0, flash = 0, lastHand = null, charge = null;
 const seqEl = document.getElementById('seq'), stageEl = document.getElementById('stage');
 const ICON = {Open_Palm:'✋',Closed_Fist:'✊',Victory:'✌️',Pointing_Up:'☝️',Thumb_Up:'👍',Thumb_Down:'👎',ILoveYou:'🤟'};
@@ -385,7 +386,7 @@ function drawText(text, x, y, px, color, alpha){
 function addShake(mag, secs){ shakeMag = Math.max(shakeMag, mag); shakeT = Math.max(shakeT, secs); }
 
 function startJutsu(c){
-  const now = performance.now();
+  const now = frameNow;
   const h = lastHand || {x:W/2,y:H/2,size:140};
   for(let i=jutsus.length-1;i>=0;i--) if(jutsus[i].type===c.type) jutsus.splice(i,1);
   jutsus.push({type:c.type, t0:now, dur:c.dur/1000, x:h.x, y:h.y, size:h.size, sx:h.x, sy:h.y});
@@ -458,7 +459,7 @@ function updateCharge(hands, dt, now){
   }
 }
 function fireBlast(){
-  const now = performance.now();
+  const now = frameNow;
   blasts.push({x:charge.x, y:charge.y, t0:now, power:Math.min(1,.4+charge.t/3)});
   banner = {text:'かめはめ波', sub:'Kamehameha', color:'#6df', t0:now, dur:2400};
   flash = 1; addShake(26,.7); charge = null;
@@ -499,7 +500,7 @@ function drawSharingan(x,y,r,a,rot){
 function drawJutsus(dt, now){
   const alive = lastHand && now-lastHand.t < 600;
   for(let ji=jutsus.length-1; ji>=0; ji--){
-    const j = jutsus[ji], e = (now-j.t0)/1000, d = j.dur;
+    const j = jutsus[ji], e = Math.max(0,(now-j.t0)/1000), d = j.dur;
     if(e >= d){ jutsus.splice(ji,1); continue; }
     const follows = j.type==='rasengan' || j.type==='chidori' || j.type==='amaterasu';
     let lostK = 1;
@@ -507,7 +508,7 @@ function drawJutsus(dt, now){
       if(alive){ const f = Math.min(1,dt*14); j.x += (lastHand.x-j.x)*f; j.y += (lastHand.y-j.y)*f; j.size += (lastHand.size-j.size)*f; j.lostAt = 0; }
       else { j.lostAt = j.lostAt || now; lostK = 1 - (now-j.lostAt)/400; if(lostK <= 0){ jutsus.splice(ji,1); continue; } }
     }
-    const k = Math.min(1, e/.5) * (e > d-.6 ? (d-e)/.6 : 1) * lostK;
+    const k = Math.max(0, Math.min(1, e/.5) * (e > d-.6 ? (d-e)/.6 : 1) * lostK);
     const {x,y} = j, s = j.size;
 
     if(j.type==='rasengan'){
@@ -626,7 +627,7 @@ function drawJutsus(dt, now){
 
 function drawBlasts(now){
   for(let i=blasts.length-1;i>=0;i--){
-    const b = blasts[i], e = (now-b.t0)/1000, D = 1.7;
+    const b = blasts[i], e = Math.max(0,(now-b.t0)/1000), D = 1.7;
     if(e > D){ blasts.splice(i,1); continue; }
     const k = 1 - e/D, R = (120 + e*2200) * (.7+.5*b.power);
     ctx.globalCompositeOperation='lighter';
@@ -644,7 +645,7 @@ function drawBlasts(now){
 
 function drawBanner(now){
   if(!banner) return;
-  const e = now-banner.t0; if(e > banner.dur){ banner = null; return; }
+  const e = Math.max(0, now-banner.t0); if(e > banner.dur){ banner = null; return; }
   const pop = Math.min(1,e/220), sc = 1 + (1-pop)*.7, a = e > banner.dur-500 ? (banner.dur-e)/500 : 1;
   const px = (banner.text.length > 5 ? 78 : 118) * sc;
   drawText(banner.text, W/2, H*.8, px, banner.color, a*pop);
@@ -658,7 +659,7 @@ let primaryHi = 0, segCount = 0;
 let recognizer, last = performance.now(), lastVideoTime = -1, result = null;
 
 function frame(){
-  const now = performance.now();
+  const now = performance.now(); frameNow = now;
   const dt = Math.min(.05, (now-last)/1000); last = now;
 
   if(video.readyState >= 2 && video.currentTime !== lastVideoTime){
@@ -695,7 +696,7 @@ function frame(){
 
   updateParticles(dt);
   const vj = jutsus.find(x => x.type === 'crows');
-  drawCover(vj ? vanishAmount((now-vj.t0)/1000, vj.dur) : 0);   // hide the person behind the learned background
+  drawCover(vj ? vanishAmount(Math.max(0,(now-vj.t0)/1000), vj.dur) : 0);   // hide the person behind the learned background
   drawJutsus(dt, now);
   drawRings(dt);
   drawTrails();
