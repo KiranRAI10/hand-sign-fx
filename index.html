@@ -34,6 +34,7 @@
     ✊ ✌️ ✋ – Fireball Jutsu<br>
     👎 ✊ – Amaterasu<br>
     🤟 ✌️ – Domain Expansion<br>
+    ✌️ ✊ – Itachi crow substitution<br>
     <b>Two hands</b><br>
     palms together, then pull apart or thrust forward – Kamehameha
   </div>
@@ -90,6 +91,11 @@ function drawParticles(){
   for(const p of parts){
     const t = p.age / p.life;
     const a = Math.max(0, 1 - t);
+    if(p.shape==='feather'){
+      ctx.globalCompositeOperation='source-over'; ctx.save(); ctx.translate(p.x,p.y); ctx.rotate(p.rot);
+      ctx.fillStyle=`rgba(6,6,10,${a})`; ctx.beginPath(); ctx.ellipse(0,0,p.size,p.size*.22,0,0,7); ctx.fill(); ctx.restore();
+      ctx.globalCompositeOperation='lighter'; continue;
+    }
     if(p.dark){
       ctx.globalCompositeOperation='source-over';
       const r = Math.max(1,p.size*(1-t*.4)), g = ctx.createRadialGradient(p.x,p.y,0,p.x,p.y,r);
@@ -252,6 +258,7 @@ const COMBOS = [
   {type:'chidori',   jp:'千鳥',            name:'Chidori',          color:'#9bf', seq:['Pointing_Up','Open_Palm'],             dur:5000},
   {type:'fireball',  jp:'火遁・豪火球の術', name:'Fireball Jutsu',   color:'#fa4', seq:['Closed_Fist','Victory','Open_Palm'],   dur:2400},
   {type:'amaterasu', jp:'天照',            name:'Amaterasu',        color:'#f33', seq:['Thumb_Down','Closed_Fist'],            dur:5500},
+  {type:'crows',     jp:'烏分身の術',      name:"Itachi's Crow Substitution", color:'#e33', seq:['Victory','Closed_Fist'], dur:4400},
   {type:'domain',    jp:'領域展開',        name:'Unlimited Void',   color:'#c8f', seq:['ILoveYou','Victory'],                  dur:6500},
 ];
 let seq = [], seqTime = 0, cand = {name:null, since:0}, lastPushed = null;
@@ -280,13 +287,22 @@ function startJutsu(c){
   jutsus.push({type:c.type, t0:now, dur:c.dur/1000, x:h.x, y:h.y, size:h.size, sx:h.x, sy:h.y});
   banner = {text:c.jp, sub:c.name, color:c.color, t0:now, dur:2400};
   if(c.type==='domain') addShake(14,.6);
+  if(c.type==='crows'){
+    const j = jutsus[jutsus.length-1]; addShake(10,.4);
+    j.crows = Array.from({length:95}, () => ({delay:rand(0,.45), life:rand(2.4,3.3), th0:rand(0,Math.PI*2), spin:rand(2.2,4.2)*(Math.random()<.5?-1:1),
+      r0:rand(60,260), rEnd:rand(900,1700), rise:rand(60,260), size:rand(14,30), ph:rand(0,6)}));
+  }
   if(c.type==='chidori') flash = .5;
 }
 
-function trackCombos(hands, now){
-  const name = hands[0]?.name || null;
+const votes = [];
+function trackCombos(primary, hands, now){
+  votes.push(primary ? primary.name : null); if(votes.length > 8) votes.shift();
+  const tally = {}; for(const v of votes) if(v) tally[v] = (tally[v]||0)+1;
+  const top = Object.keys(tally).sort((x,y) => tally[y]-tally[x])[0];
+  const name = top && tally[top] >= 4 ? top : null;          // majority of the last 8 frames
   if(name !== cand.name) cand = {name, since:now};
-  if(name && now-cand.since > 180 && name !== lastPushed){
+  if(name && now-cand.since > 150 && name !== lastPushed){
     lastPushed = name; seq.push(name); seqTime = now; if(seq.length > 5) seq.shift();
     const hit = COMBOS.filter(c => c.seq.length <= seq.length && c.seq.every((s,i) => s === seq[seq.length-c.seq.length+i]))
                       .sort((a,b) => b.seq.length - a.seq.length)[0];
@@ -294,7 +310,7 @@ function trackCombos(hands, now){
     renderSeq();
   }
   if(!hands.length && lastHand && now-lastHand.t > 1000) lastPushed = null;
-  if(seq.length && now-seqTime > 3500){ seq = []; renderSeq(); }
+  if(seq.length && now-seqTime > 5000){ seq = []; renderSeq(); }
 }
 
 // two-hand charge -> blast (Kamehameha)
@@ -329,6 +345,38 @@ function fireBlast(){
   blasts.push({x:charge.x, y:charge.y, t0:now, power:Math.min(1,.4+charge.t/3)});
   banner = {text:'かめはめ波', sub:'Kamehameha', color:'#6df', t0:now, dur:2400};
   flash = 1; addShake(26,.7); charge = null;
+}
+
+function drawCrow(x,y,ang,size,flap,alpha){
+  const ff = .5 + .5*Math.sin(flap), S = size;
+  ctx.save(); ctx.translate(x,y); ctx.rotate(ang);
+  if(Math.cos(ang) < 0) ctx.scale(1,-1);                 // keep wings pointing up when flying left
+  ctx.globalAlpha = alpha; ctx.fillStyle='#07070b'; ctx.strokeStyle='rgba(255,70,70,.55)'; ctx.lineWidth=1.4;
+  const H = S*(.1 + .95*ff);
+  ctx.beginPath();
+  ctx.ellipse(0,0,S*.5,S*.17,0,0,7);                                        // body
+  ctx.moveTo(S*.68,-S*.05); ctx.arc(S*.56,-S*.05,S*.12,0,7);                // head
+  ctx.moveTo(S*.64,-S*.09); ctx.lineTo(S*1.0,-S*.02); ctx.lineTo(S*.64,.0); // beak
+  ctx.moveTo(-S*.4,-S*.08); ctx.lineTo(-S*1.05,-S*.03); ctx.lineTo(-S*1.0,S*.07); ctx.lineTo(-S*.4,S*.1); // tail
+  ctx.moveTo(S*.22,-S*.1);                                                   // near wing
+  ctx.quadraticCurveTo(S*.05,-H*.8,-S*.55,-H); ctx.quadraticCurveTo(-S*.25,-H*.45,-S*.35,-S*.04);
+  ctx.moveTo(S*.05,-S*.1);                                                   // far wing
+  ctx.quadraticCurveTo(-S*.1,-H*.65,-S*.7,-H*.8); ctx.quadraticCurveTo(-S*.35,-H*.35,-S*.3,-S*.04);
+  ctx.fill(); ctx.stroke(); ctx.restore();
+}
+function drawSharingan(x,y,r,a,rot){
+  ctx.save(); ctx.translate(x,y); ctx.globalAlpha = a;
+  const g = ctx.createRadialGradient(0,0,r*.1,0,0,r);
+  g.addColorStop(0,'#ff5a4a'); g.addColorStop(.7,'#d4120a'); g.addColorStop(1,'#7a0500');
+  ctx.shadowColor='#f22'; ctx.shadowBlur=40; ctx.fillStyle=g; ctx.beginPath(); ctx.arc(0,0,r,0,7); ctx.fill(); ctx.shadowBlur=0;
+  ctx.strokeStyle='#100'; ctx.lineWidth=r*.04; ctx.beginPath(); ctx.arc(0,0,r*.6,0,7); ctx.stroke();
+  ctx.fillStyle='#100'; ctx.beginPath(); ctx.arc(0,0,r*.16,0,7); ctx.fill();
+  for(let i=0;i<3;i++){
+    const ang = rot + i*Math.PI*2/3, hx = Math.cos(ang)*r*.6, hy = Math.sin(ang)*r*.6;
+    ctx.beginPath(); ctx.arc(hx,hy,r*.11,0,7); ctx.fill();
+    ctx.lineWidth=r*.07; ctx.lineCap='round'; ctx.beginPath(); ctx.arc(0,0,r*.6,ang-.95,ang); ctx.stroke();
+  }
+  ctx.restore();
 }
 
 function drawJutsus(dt, now){
@@ -410,6 +458,25 @@ function drawJutsus(dt, now){
       }
     }
 
+    else if(j.type==='crows'){
+      const cx = j.sx, cy = j.sy;
+      ctx.fillStyle=`rgba(25,0,0,${.45*k})`; ctx.fillRect(0,0,W,H);                       // blood-red dusk
+      const bt = Math.min(1,e/.45);
+      if(bt < 1){                                                                           // black poof at the origin
+        const g = ctx.createRadialGradient(cx,cy,0,cx,cy,380*bt+40);
+        g.addColorStop(0,`rgba(0,0,0,${1-bt})`); g.addColorStop(1,'rgba(0,0,0,0)');
+        ctx.fillStyle=g; ctx.beginPath(); ctx.arc(cx,cy,380*bt+40,0,7); ctx.fill();
+      }
+      if(e < 1.1) drawSharingan(W/2, H*.38, 120+e*60, Math.max(0,1-e/1.1), e*5);
+      for(const c of j.crows){
+        const u = (e-c.delay)/c.life; if(u < 0 || u > 1) continue;
+        const pos = (uu) => { const r = c.r0*uu + uu*uu*c.rEnd, th = c.th0 + c.spin*uu; return [cx+Math.cos(th)*r, cy+Math.sin(th)*r*.7 - uu*c.rise]; };
+        const [x1,y1] = pos(u), [x2,y2] = pos(Math.min(1,u+.02));
+        drawCrow(x1,y1, Math.atan2(y2-y1,x2-x1), c.size*(.7+1.1*u), e*22 + c.ph, u > .85 ? (1-u)/.15 : 1);
+        if(Math.random() < dt*3) spawn({x:x1,y:y1,vx:rand(-30,30),vy:rand(20,80),ay:60,life:rand(1.2,2.2),size:rand(5,10),shape:'feather',rot:rand(0,6),vr:rand(-3,3),drag:.99});
+      }
+    }
+
     else if(j.type==='domain'){
       ctx.fillStyle=`rgba(10,0,25,${.82*k})`; ctx.fillRect(0,0,W,H);
       ctx.globalCompositeOperation='lighter'; const cx = W/2, cy = H/2;
@@ -463,6 +530,7 @@ function drawBanner(now){
 // ---------- main loop ----------
 const LABELS = {Open_Palm:'✋ Open palm',Closed_Fist:'✊ Fist',Victory:'✌️ Victory',Pointing_Up:'☝️ Pointing',
                 Thumb_Up:'👍 Thumb up',Thumb_Down:'👎 Thumb down',ILoveYou:'🤟 I love you'};
+let primaryHi = 0;
 let recognizer, last = performance.now(), lastVideoTime = -1, result = null;
 
 function frame(){
@@ -479,22 +547,24 @@ function frame(){
   if(result && result.landmarks){
     result.landmarks.forEach((lms, hi) => {
       const g = result.gestures[hi]?.[0];
-      const name = g && g.score >= .6 && g.categoryName !== 'None' ? g.categoryName : null;
+      const name = g && g.score >= .55 && g.categoryName !== 'None' ? g.categoryName : null;
       const c = palm(lms);
-      hands.push({lms, hi, name, x:c.x, y:c.y, size:handSize(lms)});
+      hands.push({lms, hi, name, score:g ? g.score : 0, x:c.x, y:c.y, size:handSize(lms)});
     });
     for(const k of [...oneShot.keys()]) if(k >= result.landmarks.length) oneShot.delete(k);
   }
   if(hands.length) lastHand = {x:hands[0].x, y:hands[0].y, size:hands[0].size, t:now};
 
-  trackCombos(hands, now);
+  const primary = hands.find(h => h.hi === primaryHi && h.name) || hands.find(h => h.name) || null;
+  primaryHi = primary ? primary.hi : primaryHi;
+  trackCombos(primary, hands, now);
   const busy = jutsus.length > 0 || charge;
   const seen = [];
   for(const h of hands){
     if(!h.name){ oneShot.delete(h.hi); continue; }
     if(!busy) effects[h.name]?.(h.lms, h.hi, dt);
     oneShot.set(h.hi, h.name);
-    seen.push(LABELS[h.name] || h.name);
+    seen.push((LABELS[h.name] || h.name) + ' ' + Math.round(h.score*100) + '%');
   }
   hud.textContent = seen.length ? seen.join('  +  ') : 'Show a hand sign';
 
@@ -544,7 +614,7 @@ document.getElementById('go').onclick = async () => {
   hud.textContent = 'Starting…';
   try { await init(); } catch(e){ hud.textContent = 'Error: ' + e.message; console.error(e); }
 };
-window.fx = {holdHand(x,y,size){ setInterval(()=>{ lastHand = {x,y,size,t:performance.now()}; },30); }, startJutsu, COMBOS, jutsus, spawn, testBlast(){ charge = {t:2.5,size0:100,lost:0,x:W/2,y:H/2}; fireBlast(); }};
+window.fx = {jutsuAge(){ return jutsus[0] ? (performance.now()-jutsus[0].t0)/1000 : -1; }, holdHand(x,y,size){ setInterval(()=>{ lastHand = {x,y,size,t:performance.now()}; },30); }, startJutsu, COMBOS, jutsus, spawn, testBlast(){ charge = {t:2.5,size0:100,lost:0,x:W/2,y:H/2}; fireBlast(); }};
 </script>
 </body>
 </html>

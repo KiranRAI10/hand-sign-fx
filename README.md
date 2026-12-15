@@ -19,6 +19,7 @@ Open palm: energy burst. Fist: fire. Victory: lightning. Point up: light trail. 
 | ✊ ✌️ ✋ | Fireball Jutsu – fireball flies at the camera and explodes |
 | 👎 ✊ | Amaterasu – black flames on your hand |
 | 🤟 ✌️ | Domain Expansion – the room turns into a purple void |
+| ✌️ ✊ | Itachi's Crow Substitution – a swarm of crows bursts out, with a Sharingan flash |
 | two palms together, then pull apart or thrust forward | Kamehameha blast |
 
 Combos and thresholds are defined in the `COMBOS` array and `updateCharge` in `index.html`.
