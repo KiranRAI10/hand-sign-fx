@@ -52,3 +52,5 @@ All twelve are original code written for this project, inspired by the moments t
 Every teleport starts with a rare sign (👍, 👎 or 🤟) followed by two more, so ordinary hand movement does not set them off:
 👍☝️✋ Instant Transmission · 👍✋✊ Ranger · 👍✊✌️ Mjölnir · 👍☝️✊ Speed Force · 👎✋☝️ Apparition · 👎✌️✋ Jack Out · 👎☝️✌️ Kawarimi · 👎✋✌️ Hiraishin · 🤟✊✋ Kamui · 🤟✋✊ BAMF! · 🤟☝️✋ Sling Ring · 🤟✊☝️ Shunshin.
 Hold each sign about 0.2 s. (The T key still works too.)
+
+**Itachi, v3:** tuned against a reference clip (watched frame by frame, nothing copied): a red flash, then you burst into a dense mass of dark crows and separate black feathers within about a second, the picture goes washed-out grey during the burst, the room stays empty with feathers drifting down and a faint shadow of where you stood, then a second burst brings you back.

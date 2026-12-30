@@ -138,7 +138,9 @@ function drawParticles(){
     const a = Math.max(0, 1 - t);
     if(p.shape==='feather'){
       ctx.globalCompositeOperation='source-over'; ctx.save(); ctx.translate(p.x,p.y); ctx.rotate(p.rot);
-      ctx.fillStyle=`rgba(6,6,10,${a})`; ctx.beginPath(); ctx.ellipse(0,0,p.size,p.size*.22,0,0,7); ctx.fill(); ctx.restore();
+      const fs = p.size, fa = Math.min(1,a*1.6);
+      ctx.fillStyle=`rgba(8,8,12,${fa})`; ctx.beginPath(); ctx.moveTo(-fs,0); ctx.quadraticCurveTo(-fs*.2,-fs*.3,fs,-fs*.04); ctx.quadraticCurveTo(-fs*.1,fs*.16,-fs,0); ctx.fill();
+      ctx.strokeStyle=`rgba(90,95,110,${fa*.55})`; ctx.lineWidth=Math.max(.6,fs*.04); ctx.beginPath(); ctx.moveTo(-fs,0); ctx.lineTo(fs*.9,-fs*.03); ctx.stroke(); ctx.restore();
       ctx.globalCompositeOperation='lighter'; continue;
     }
     if(p.dark){
@@ -447,6 +449,7 @@ function drawCover(amount){
   ctx.drawImage(coverC,0,0);
   ctx.globalCompositeOperation='lighter'; ctx.globalAlpha=.85; ctx.drawImage(edgeUp,0,0,W,H);     // glowing ember edge
   ctx.globalAlpha=1; ctx.globalCompositeOperation='source-over';
+  if(dissStyle.shadow && amount > .9){ ctx.save(); ctx.filter = 'blur(9px)'; ctx.globalAlpha = dissStyle.shadow*sstep((amount-.9)/.1); ctx.drawImage(dissUp,0,0,W,H); ctx.restore(); }   // faint shadow of where you stood
 }
 function vanishAmount(e, d, vt = {start:.3, up:2.6, down:2.8}){
   const up = Math.max(0,Math.min(1,(e-vt.start)/vt.up)), down = Math.max(0,Math.min(1,(d-e)/vt.down)), t = Math.min(up,down);
@@ -625,7 +628,7 @@ const COMBOS = [
   {type:'chidori',   jp:'千鳥',            name:'Chidori',          color:'#9bf', seq:['Pointing_Up','Open_Palm'],             dur:5000},
   {type:'fireball',  jp:'火遁・豪火球の術', name:'Fireball Jutsu',   color:'#fa4', seq:['Closed_Fist','Victory','Open_Palm'],   dur:2400},
   {type:'amaterasu', jp:'天照',            name:'Amaterasu',        color:'#f33', seq:['Thumb_Down','Closed_Fist'],            dur:5500},
-  {type:'crows',     jp:'烏分身の術',      name:"Itachi's Crow Substitution", color:'#e33', seq:['Victory','Closed_Fist'], dur:7000},
+  {type:'crows',     jp:'烏分身の術',      name:"Itachi's Crow Substitution", color:'#e33', seq:['Victory','Closed_Fist'], dur:6800},
   {type:'domain',    jp:'領域展開',        name:'Unlimited Void',   color:'#c8f', seq:['ILoveYou','Victory'], alt:[['Thumb_Up','Victory']], dur:6500},
   {type:'tp', tp:'instant',    jp:'瞬間移動',   name:'Instant Transmission', color:'#ffd84a', seq:['Thumb_Up', 'Pointing_Up', 'Open_Palm'], dur:1},
   {type:'tp', tp:'ranger',     jp:'テレポート', name:'Ranger Teleport',      color:'#ff5a5a', seq:['Thumb_Up', 'Open_Palm', 'Closed_Fist'], dur:1},
@@ -691,7 +694,7 @@ function startJutsu(c){
   if(c.type==='domain') addShake(14,.6);
   if(c.type==='crows'){
     const j = jutsus[jutsus.length-1]; addShake(8,.4);
-    j.crows = []; j.burst = false; j.lastV = 0; j.vanish = true; j.vt = {start:.3, up:2.6, down:2.8}; j.dstyle = DISS_DEFAULT;
+    j.crows = []; j.burst = false; j.lastV = 0; j.vanish = true; j.vt = {start:.2, up:1.0, down:1.2}; j.dstyle = DISS_DEFAULT;
     if(keyReady) keyVid.currentTime = 0;
     crowSfx(); crowReturnSfx(c.dur/1000);
   }
@@ -930,7 +933,7 @@ function renderCrowSprite(ox, oy, yaw, model){
         g.fillStyle = '#050505'; g.beginPath(); g.arc(X(p),Y(p),SC*.014,0,7); g.fill(); g.fillStyle = '#fff'; g.beginPath(); g.arc(X(p)-SC*.007,Y(p)-SC*.007,SC*.005,0,7); g.fill(); } continue; }
     let n = it.n; const back = n[2] < 0; if(back) n = [-n[0],-n[1],-n[2]];
     const diff = Math.max(0, V3.dot(n,L)), spec = Math.pow(Math.max(0, V3.dot(n,Hh)), 14), rim = Math.pow(Math.max(0, 1-n[2]), 2.2), tn = pr.tone || 0;
-    let r = 8 + diff*18 + spec*(60+50*tn) + rim*55, gg = 9 + diff*20 + spec*(75+50*tn) + rim*10, b = 15 + diff*30 + spec*(130+60*tn) + rim*20;
+    let r = 8 + diff*18 + spec*(28+24*tn) + rim*30, gg = 9 + diff*20 + spec*(34+24*tn) + rim*8, b = 15 + diff*30 + spec*(60+34*tn) + rim*16;
     if(pr.membrane){ r = 7 + rim*40; gg = 8 + rim*8; b = 12 + rim*10; }
     if(pr.beak || pr.leg){ r = 24 + diff*22; gg = 24 + diff*22; b = 30 + diff*26; }
     if(back){ r *= .72; gg *= .72; b *= .78; }
@@ -971,6 +974,11 @@ function drawCrowSprite(x, y, ang, S, phase, view, alpha, spd = 0, glide = false
   }
 }
 
+function featherBurst(cx,cy,n,j){                                                                        // the black feathers that explode out of (and back into) the body
+  const dir = (j && j.dir) || 1;
+  for(let q=0;q<n;q++){ const a = rand(0,6.283), v = rand(180,900), sx = cx+rand(-60,60), sy = cy+rand(-110,110);
+    spawn({x:sx,y:sy,vx:Math.cos(a)*v - Math.sin(a)*v*.5*dir,vy:Math.sin(a)*v*.8 + Math.cos(a)*v*.4*dir - 60,ay:110,life:rand(1.6,3.6),size:rand(10,26),shape:'feather',rot:a,vr:rand(-9,9),drag:.972}); }
+}
 function crowPickView(z){ const r = Math.random(); return r < .3 ? 0 : r < .52 ? 1 : r < .7 ? 2 : r < .7 + .1 + .1*z ? 3 : 4; }   // mostly side views, some head-on
 // Every crow flies the same kind of path: a vortex around the person that spirals outwards and is carried off by one shared "wind".
 // Crows that come back fly that exact path in reverse, so the flock swirls back in and lands on your outline.
@@ -978,7 +986,7 @@ function spawnCrow(j, e, x, y, ret = false){
   if(!j.dir){ j.dir = Math.random() < .5 ? -1 : 1; }
   const C = j.org || [x,y], dx = x-C[0], dy = (y-C[1])/.7, z = Math.pow(Math.random(), 1.35);          // depth: 0 far/small, 1 near/large (most are far)
   j.crows.push({ret, cx:C[0], cy:C[1], t0:e, life:ret ? rand(1.1,1.8) : rand(2,3.1)*(1.15-.4*z), th0:Math.atan2(dy,dx), r0:Math.hypot(dx,dy),
-    spin:j.dir*rand(1.3,2.3), rEnd:rand(650,1500)*(.7+.6*z), rise:rand(80,300), wind:rand(.5,1)*j.dir*-1, size:rand(12,24)*(.5+z), z,
+    spin:j.dir*rand(1.3,2.3), rEnd:rand(650,1500)*(.7+.6*z), rise:rand(80,300), wind:rand(.5,1)*j.dir*-1, size:rand(15,30)*(.5+z), z,
     ph:rand(0,6), wob:rand(0,6), fr:rand(2.8,4.2), view:crowPickView(z)});
 }
 function crowPos(c, e, uu){
@@ -1029,7 +1037,7 @@ const DS = {                                                                    
   radial:  (x,y,nz) => Math.min(1, Math.hypot((x-dissBox.cx)/(dissBox.w*.6+1), (y-dissBox.cy)/(dissBox.h*.55+1))/1.1)*.8 + nz*.2,
   spiral:  (x,y,nz) => ((Math.atan2(y-dissBox.cy,x-dissBox.cx)+Math.PI)/(2*Math.PI))*.5 + nb(y,dissBox.y0,dissBox.h)*.35 + nz*.15,
 };
-const DISS_DEFAULT = {fn:DS.noise, edge:[255,70,30]};
+const DISS_DEFAULT = {fn:DS.noise, edge:[40,40,46], shadow:.2};
 dissStyle = DISS_DEFAULT;
 
 const once = (j,k,cond,fn) => { if(cond && !j['_'+k]){ j['_'+k] = 1; fn(); } };
@@ -1328,23 +1336,22 @@ function drawJutsus(dt, now){
 
     else if(j.type==='tp'){ drawTeleport(j,e,d,dt); }
     else if(j.type==='crows'){
-      const org = personCenter || [j.sx, j.sy], vz = vanishAmount(e, d), rising = vz > j.lastV; j.lastV = vz; j.org = org;
+      const org = personCenter || [j.sx, j.sy], vz = vanishAmount(e, d, j.vt), rising = vz > j.lastV; j.lastV = vz; j.org = org;
       const env = Math.max(0, Math.min(1, e/.8, (d-e)/1.2));
-      ctx.fillStyle=`rgba(30,0,0,${.34*env})`; ctx.fillRect(0,0,W,H);
-      { const mx = W*.8, my = H*.2, mg = ctx.createRadialGradient(mx,my,10,mx,my,230);                 // blood-red moon
-        mg.addColorStop(0,`rgba(255,120,90,${.9*env})`); mg.addColorStop(.18,`rgba(230,40,30,${.6*env})`); mg.addColorStop(1,'rgba(120,0,0,0)');
-        ctx.fillStyle = mg; ctx.fillRect(mx-240,my-240,480,480); }                       // blood-red dusk + vignette
-      const vg = ctx.createRadialGradient(W/2,H/2,H*.35,W/2,H/2,H*.95);
-      vg.addColorStop(0,'rgba(0,0,0,0)'); vg.addColorStop(1,`rgba(35,0,0,${.7*env})`); ctx.fillStyle = vg; ctx.fillRect(0,0,W,H);
+      if(e < .3){ ctx.fillStyle = `rgba(200,0,0,${.6*(1-e/.3)})`; ctx.fillRect(0,0,W,H); }                    // quick red flash as the technique starts
+      ctx.fillStyle = `rgba(0,0,0,${.12*env})`; ctx.fillRect(0,0,W,H);
+      const vg = ctx.createRadialGradient(W/2,H/2,H*.4,W/2,H/2,H*.95);
+      vg.addColorStop(0,'rgba(0,0,0,0)'); vg.addColorStop(1,`rgba(10,6,8,${.45*env})`); ctx.fillStyle = vg; ctx.fillRect(0,0,W,H);
       const bt = Math.min(1,e/.45);
       if(bt < 1){                                                                             // black poof
         const g = ctx.createRadialGradient(org[0],org[1],0,org[0],org[1],380*bt+40);
         g.addColorStop(0,`rgba(0,0,0,${.8*(1-bt)})`); g.addColorStop(1,'rgba(0,0,0,0)');
         ctx.fillStyle=g; ctx.beginPath(); ctx.arc(org[0],org[1],380*bt+40,0,7); ctx.fill();
       }
-      if(e < 1.1) drawSharingan(W/2, H*.3, 110+e*60, Math.max(0,1-e/1.1), e*5);
+      if(e < .6) drawSharingan(W/2, H*.3, 110+e*60, Math.max(0,1-e/.6), e*5);
       drawKeyed(e, d);                                                                        // your green-screen clip, if you loaded one
-      if(!j.burst && e > .12){ j.burst = true; for(let q=0;q<26;q++) spawnCrow(j, e, org[0]+rand(-60,60), org[1]+rand(-90,90)); }
+      if(!j.burst && e > .12){ j.burst = true; for(let q=0;q<110;q++) spawnCrow(j, e, org[0]+rand(-70,70), org[1]+rand(-110,110)); j.crows.slice(-110).forEach(c => c.big = true); featherBurst(org[0],org[1],90,j); addShake(10,.4); }
+      if(!j.back && e > d-j.vt.down-.05){ j.back = true; featherBurst(org[0],org[1],80,j); flash = Math.max(flash,.3); addShake(8,.35); }
       if(rising && vz > .02 && vz < .98 && j.crows.length < maxCrows){                            // crows are born exactly where the body is dissolving
         const n = Math.floor(150*dt*(keyReady ? .5 : 1) + Math.random());
         for(let q=0;q<n;q++){
@@ -1352,9 +1359,9 @@ function drawJutsus(dt, now){
           spawnCrow(j, e, pt[0], pt[1]);
         }
       }
-      if(vz >= .97 && e < d-2.7 && j.crows.length < maxCrows){                              // while you are gone the flock keeps circling where you stood
-        const n = Math.floor(60*dt + Math.random());
-        for(let q=0;q<n;q++) spawnCrow(j, e, org[0]+rand(-80,80), org[1]+rand(-120,120));
+      if(vz >= .97){                                                                          // empty room: feathers keep drifting down, a lone crow now and then
+        if(Math.random() < dt*30) spawn({x:org[0]+rand(-220,220),y:org[1]-rand(60,320),vx:rand(-40,40),vy:rand(20,90),ay:30,life:rand(1.6,3.2),size:rand(10,20),shape:'feather',rot:rand(0,6),vr:rand(-3,3),drag:.99});
+        if(Math.random() < dt*6) spawnCrow(j, e, org[0]+rand(-80,80), org[1]+rand(-120,120));
       }
       if(!j.end && e > d-.15){ j.end = true; flash = Math.max(flash,.35); addShake(7,.35);                // landing burst
         for(let q=0;q<26;q++){ const a = rand(0,6.28), sp = rand(60,260);
@@ -1379,7 +1386,7 @@ function drawJutsus(dt, now){
         const pos = uu => crowPos(c, e, c.ret ? 1-uu : uu);
         const [x1,y1] = pos(u), [x2,y2] = pos(Math.min(1,u+.02));
         const spd = Math.hypot(x2-x1,y2-y1)/(.02*c.life);
-        const hd = Math.atan2(y2-y1,x2-x1), sz = c.size*(c.ret ? 1.7-.8*u : .6+1.2*u), al = (.7+.3*c.z)*(u > (c.ret ? .88 : .85) ? (1-u)/(c.ret ? .12 : .15) : u < .08 ? u/.08 : 1);
+        const hd = Math.atan2(y2-y1,x2-x1), sz = c.size*(c.ret ? 1.7-.8*u : c.big ? 1.5+.7*u : .6+1.2*u), al = (.7+.3*c.z)*(u > (c.ret ? .88 : .85) ? (1-u)/(c.ret ? .12 : .15) : u < .08 ? u/.08 : 1);
         if(c.z > .6 && Math.random() < .1) spawn({x:x1,y:y1,vx:rand(-20,20),vy:rand(-30,10),life:rand(.4,.8),size:sz*.3,dark:true,drag:.96});   // smoky trail
         if(crowReady) drawCrowSprite(x1,y1,hd, sz, e*c.fr + c.ph, c.view, al, spd, Math.sin(e*.8 + c.ph*3) > .6);   // real flap cycle, with the odd glide
         else drawCrow(x1,y1,hd, sz, e*22 + c.ph, al, spd);
@@ -1484,8 +1491,8 @@ function frameInner(){
   const vj = jutsus.find(x => x.vanish), vcrows = vj && vj.type === 'crows';
   dissStyle = vj ? vj.dstyle : DISS_DEFAULT;
   drawCover(vj ? vanishAmount(Math.max(0,(now-vj.t0)/1000), vj.dur, vj.vt) : 0);   // hide the person behind the learned background
-  const gAmt = vcrows ? Math.max(0, Math.min(1, (now-vj.t0)/800, (vj.dur*1000-(now-vj.t0))/1200)) : 0, gKey = Math.round(gAmt*50);
-  if(gKey !== lastGrade){ lastGrade = gKey; stageEl.style.filter = gKey ? `saturate(${(1-.5*gKey/50).toFixed(2)}) contrast(${(1+.15*gKey/50).toFixed(2)})` : ''; }   // cinematic grade on video + cover alike
+  const gE = vcrows ? (now-vj.t0)/1000 : 0, gAmt = vcrows ? Math.max(pulse(gE,.05,.25,.9,1.7), pulse(gE,vj.dur-vj.vt.down-.15,vj.dur-vj.vt.down+.1,vj.dur-.5,vj.dur)) : 0, gKey = Math.round(gAmt*50);
+  if(gKey !== lastGrade){ lastGrade = gKey; stageEl.style.filter = gKey ? `saturate(${(1-.85*gKey/50).toFixed(2)}) brightness(${(1+.18*gKey/50).toFixed(2)}) contrast(${(1+.12*gKey/50).toFixed(2)})` : ''; }   // cinematic grade on video + cover alike
   if(!vcrows && keyVid && !keyVid.paused) keyVid.pause();
   drawJutsus(dt, now);
   drawRings(dt);
