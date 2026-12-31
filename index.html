@@ -35,7 +35,7 @@
   <div id="fatal"><div class="box" id="fatalbox"></div></div>
   <div id="seq"><em>sign a combo…</em></div>
   <div id="tools">
-    <span id="ver">v8</span> <span id="keystate"></span>
+    <span id="ver">v9</span> <span id="keystate"></span>
     <select id="fxsel" title="Try an effect without the hand sign (press T)"></select><button id="fxgo" title="Play it (T)">▶ T</button>
     <label class="btn" title="Optional: play your own green-screen crow clip during the Itachi technique. Use only clips you are licensed to use (e.g. CC0).">🐦 Crow clip
       <input id="keyfile" type="file" accept="video/*" hidden></label>
@@ -62,7 +62,7 @@
   </div>
 </div>
 <div id="start">
-  <h1>Hand Sign FX <small style="font-size:14px;opacity:.6">version 8</small></h1>
+  <h1>Hand Sign FX <small style="font-size:14px;opacity:.6">version 9</small></h1>
   <div>Show a hand sign to the camera. Video never leaves your device.</div>
   <button id="go">Start camera</button>
 </div>
@@ -283,13 +283,13 @@ let segmenter = null, plateTicks = 0, personPts = [], personCenter = null;
 // The segmenter lives in a hidden iframe (segment.html): a separate page = separate WebAssembly/GL state, so it cannot disturb the hand model.
 let segFrame = null, segBusy = false, segBusyAt = 0, maskCount = 0;
 function initSegmenter(){
-  segFrame = document.createElement('iframe'); segFrame.src = './segment.html?v=8';
+  segFrame = document.createElement('iframe'); segFrame.src = './segment.html?v=9';
   segFrame.style.cssText = 'position:absolute;left:-10px;top:-10px;width:1px;height:1px;opacity:0;pointer-events:none;border:0';
   document.body.appendChild(segFrame);
   addEventListener('message', ev => {
     if(ev.origin !== location.origin || ev.source !== segFrame.contentWindow || !ev.data) return;
     const m = ev.data;
-    if(m.type === 'ready'){ segmenter = {iframe:true}; console.info('segmenter ready'); setTimeout(initCrow3D, 200); }   // build the crows now, not in the middle of the effect
+    if(m.type === 'ready'){ segmenter = {iframe:true}; console.info('segmenter ready'); setTimeout(initCrow3D, 200); setTimeout(initKamui, 600); }   // build the crows now, not in the middle of the effect
     else if(m.type === 'mask'){ segBusy = false; maskCount++; try { onMask(m.data); } catch(e){ console.warn('mask error', e); } }
     else if(m.type === 'eyes'){ faceEyes = m.eyes; }
     else if(m.type === 'error'){ segBusy = false; console.warn('Segmenter problem – Itachi effect may not hide your body:', m.message); }
@@ -301,8 +301,9 @@ function segmentTick(now){
   if(segmenter.test){ sentCtx.drawImage(video, 0, 0, 640, 360); learnBackground(); return; }
   if(segBusy && now - segBusyAt < 2500) return;                      // one request at a time
   sentCtx.drawImage(video, 0, 0, 640, 360); segInCtx.drawImage(sentC, 0, 0, SW, SH);   // remember this exact frame: the mask that comes back belongs to it
+  if(jutsus.some(x => x.warp)) kamFull.drawImage(video, 0, 0, W, H), kam.sent = true;
   segBusy = true; segBusyAt = now;
-  createImageBitmap(segIn).then(bm => segFrame.contentWindow.postMessage({type:'frame', bitmap:bm, ts:now, face:jutsus.some(x => x.type === 'crows')}, location.origin, [bm]))
+  createImageBitmap(segIn).then(bm => segFrame.contentWindow.postMessage({type:'frame', bitmap:bm, ts:now, face:jutsus.some(x => x.type === 'crows' || x.warp)}, location.origin, [bm]))
                           .catch(() => { segBusy = false; });
 }
 
@@ -316,6 +317,7 @@ function growMask(src, out, r){                                             // s
 function onMask(u8){
   const d = maskImg.data;
   let n = 0, sx = 0, sy = 0; personPts = [];
+  if(kam.sent){ kamPair.drawImage(kamFullC,0,0); kam.paired = true; kam.sent = false; }            // Kamui: keep the full-size frame this mask belongs to
   for(let i=0;i<u8.length;i++){
     const pr = u8[i]/255, x = i % SW, y = (i/SW)|0;
     d[i*4+3] = pr < .35 ? 0 : pr > .65 ? 255 : Math.round((pr-.35)/.3*255);
@@ -1258,8 +1260,8 @@ function drawInk(j, e, d, dt, vz){
   if(at('f4',INK.land+.05)){ inkFeathers(46,o[0],o[1],170,200,640,80,[.8,1.5]); addShake(10,.35); }
   c3d.flock = t => inkFlock(j, e-t);
 }
-function drawRedEyes(a, e){
-  for(const q of faceEyes){ const r = q.r; ctx.save(); ctx.translate(q.x,q.y); ctx.globalAlpha = a; ctx.globalCompositeOperation = 'lighter';
+function drawRedEyes(a, e, eyes = faceEyes){
+  for(const q of eyes){ const r = q.r; ctx.save(); ctx.translate(q.x,q.y); ctx.globalAlpha = a; ctx.globalCompositeOperation = 'lighter';
     const g = ctx.createRadialGradient(0,0,0,0,0,r*4.2); g.addColorStop(0,'rgba(255,30,20,.75)'); g.addColorStop(.35,'rgba(220,0,0,.28)'); g.addColorStop(1,'rgba(160,0,0,0)'); ctx.fillStyle = g; ctx.fillRect(-r*5,-r*5,r*10,r*10);
     ctx.globalCompositeOperation = 'source-over'; ctx.beginPath(); ctx.ellipse(0,0,r*2.1,Math.max(1.5,q.open),q.tilt,0,7); ctx.clip();                 // stay between the eyelids
     ctx.fillStyle = '#c80a0a'; ctx.beginPath(); ctx.arc(0,0,r*1.06,0,7); ctx.fill(); ctx.strokeStyle = '#1a0000'; ctx.lineWidth = r*.16; ctx.stroke();
@@ -1332,9 +1334,111 @@ const TPS = {
       once(j,'go',e >= .55,() => addShake(6,.3)); once(j,'back',e >= d-vt.down-.4,() => { flash = .3; });
     }},
 };
+// ---------- Kamui, v9: space itself is bent (WebGL2) ----------
+// The live picture is split into two layers: the relit empty room and you (cut out with the person mask). Both are resampled through a vortex around your eye.
+// You follow the exact path of a fluid running down a drain: r0² = r² + A(t), with the angle winding up as a logarithmic spiral. The room only twists and creases, then springs back.
+const KAM = {dur:6.9, in:.5, gone:2.65, back:4.15, home:5.75, N:12, shutter:1/22};
+const kam = {ok:false, tried:false, fresh:0};
+const kamFullC = mk(W,H), kamFull = kamFullC.getContext('2d'), kamPairC = mk(W,H), kamPair = kamPairC.getContext('2d'), kamBgC = mk(W,H), kamBg = kamBgC.getContext('2d'), kamNearC = mk(W,H), kamNear = kamNearC.getContext('2d');
+const KAM_FS = `#version 300 es
+precision highp float;
+uniform sampler2D uCam, uBg, uMask;
+uniform vec2 uC; uniform vec4 uP[${KAM.N}]; uniform vec4 uE, uR; uniform float uT; uniform int uN;
+in vec2 vP; out vec4 o;
+float h2(vec2 p){ p = fract(p*vec2(123.34,456.21)); p += dot(p,p+45.32); return fract(p.x*p.y); }
+float vn(vec2 p, float wrap){ vec2 i = floor(p), f = fract(p); f = f*f*(3.-2.*f); float x0 = mod(i.x,wrap), x1 = mod(i.x+1.,wrap);          // value noise, seamless around the circle
+  return mix(mix(h2(vec2(x0,i.y)),h2(vec2(x1,i.y)),f.x), mix(h2(vec2(x0,i.y+1.)),h2(vec2(x1,i.y+1.)),f.x), f.y); }
+const vec2 SZ = vec2(${W}.,${H}.);
+void main(){
+  vec2 d = vP-uC; float r = length(d), th = atan(d.y,d.x), dj = h2(gl_FragCoord.xy+fract(uT)*61.);
+  float rs = sqrt(r*r+90.), str = uE.x, reach = uE.y, env = str*exp(-r*r/(reach*reach)), lr = log(rs/60.);
+  // creases: folds of space along the spiral arms, irregular so they never look drawn
+  float sp = th + uE.z*lr + uE.w, tu = sp/6.28318+8.;
+  float n1 = vn(vec2(tu*5.,lr*1.6-uT*.9),5.), n2 = vn(vec2(tu*11.,lr*2.3-uT*1.7+7.),11.);
+  float ph = sp*3. + (n1-.5)*3.4, ph2 = sp*7. + (n2-.5)*4.;
+  float fold = sin(ph)*.7 + sin(ph2)*.3, slope = cos(ph)*.7 + cos(ph2)*.45;
+  float crease = pow(.5+.5*sin(ph),5.)*.7 + pow(.5+.5*sin(ph2),7.)*.35;
+  vec2 er = d/max(r,1.), et = vec2(-er.y,er.x), nrm = normalize(et+er*uE.z*.9);
+  vec2 refr = nrm*slope*env*min(r,150.)*.11;
+  // shock ripple when space snaps shut
+  float rd = r-uR.x, rip = uR.y*exp(-rd*rd/(uR.z*uR.z)); refr += er*rip*rd/uR.z*34.;
+  vec3 acc = vec3(0.), wsum = vec3(0.); float body = 0.;
+  for(int k=0;k<uN;k++){
+    vec4 P = uP[k]; float q = (float((k*5)%uN)+dj)/float(uN);                            // each instant of the shutter also carries one slice of the spectrum
+    vec3 w = max(vec3(0.), 1.-abs(vec3(q)-vec3(.17,.5,.83))*vec3(2.6)); float ca = 1.+(q-.5)*(.04*env+.04*rip);
+    // the room: a local twist and a slight pinch
+    float tb = P.w*exp(-r*r/(reach*reach*.55)), rb = r*(1.+.45*env)*ca; float a = th+tb;
+    vec2 sb = uC+vec2(cos(a),sin(a))*rb+refr;
+    vec3 c = texture(uBg,sb/SZ).rgb;
+    // you: everything at radius r now came from radius r0
+    float z = r*P.y, r0 = sqrt(z*z+P.x); a = th+tb*.8+P.z*log(max(r0,rs)/rs);
+    vec2 s0 = uC+vec2(cos(a),sin(a))*r0*ca+refr;
+    vec2 over = max(max(-s0,s0-SZ),0.); float edge = 1.-smoothstep(20.,190.,max(over.x,over.y));   // where the camera cuts your body off, let it trail away
+    float m = texture(uMask,s0/SZ).a; m = smoothstep(.2,.8,m)*edge;
+    vec3 p = texture(uCam,s0/SZ).rgb; float deep = clamp(1.-rs/max(r0,1.),0.,1.);
+    p *= 1.-.55*deep*deep;                                                                // the deeper it is drawn in, the less light gets out
+    c = mix(c,p,m); acc += c*c*w; wsum += w; body += m;
+  }
+  vec3 c = acc/wsum; body /= float(uN);
+  float lit = 1.+env*(fold*.34-.12) - env*crease*.38; c *= max(lit,0.)*max(lit,0.);
+  float streak = vn(vec2(tu*46.,lr*2.2-uT*5.5),46.)*vn(vec2(tu*19.,lr*1.3-uT*3.1),19.); c += vec3(.62,.70,.82)*smoothstep(.45,.95,streak)*env*.35*smoothstep(20.,120.,r);   // air rushing in
+  float hole = exp(-r*r/(uR.w*uR.w+.01))*step(.5,uR.w); c *= 1.-hole*.97;
+  c *= 1.-.22*str*smoothstep(150.,900.,r); c *= 1.+rip*.35;
+  o = vec4(sqrt(max(c,0.)),1.);
+}`;
+function initKamui(){
+  if(kam.tried) return; kam.tried = true;
+  try {
+    const cv = mk(W,H), gl = cv.getContext('webgl2',{alpha:false,antialias:false,powerPreference:'high-performance'}); if(!gl) throw new Error('no WebGL2');
+    const sh = (t,src) => { const s = gl.createShader(t); gl.shaderSource(s,src); gl.compileShader(s); if(!gl.getShaderParameter(s,gl.COMPILE_STATUS)) throw new Error(gl.getShaderInfoLog(s)); return s; };
+    const pr = gl.createProgram(); gl.attachShader(pr,sh(gl.VERTEX_SHADER,`#version 300 es
+out vec2 vP; void main(){ vec2 p = vec2((gl_VertexID<<1)&2,gl_VertexID&2); vP = vec2(p.x,1.-p.y)*vec2(${W}.,${H}.); gl_Position = vec4(p*2.-1.,0.,1.); }`));
+    gl.attachShader(pr,sh(gl.FRAGMENT_SHADER,KAM_FS)); gl.linkProgram(pr); if(!gl.getProgramParameter(pr,gl.LINK_STATUS)) throw new Error(gl.getProgramInfoLog(pr));
+    gl.useProgram(pr); const U = n => gl.getUniformLocation(pr,n);
+    kam.tex = ['uCam','uBg','uMask'].map((n,i) => { const t = gl.createTexture(); gl.activeTexture(gl.TEXTURE0+i); gl.bindTexture(gl.TEXTURE_2D,t); gl.uniform1i(U(n),i);
+      for(const [k,v] of [[gl.TEXTURE_WRAP_S,gl.MIRRORED_REPEAT],[gl.TEXTURE_WRAP_T,gl.MIRRORED_REPEAT],[gl.TEXTURE_MIN_FILTER,i < 2 ? gl.LINEAR_MIPMAP_LINEAR : gl.LINEAR],[gl.TEXTURE_MAG_FILTER,gl.LINEAR]]) gl.texParameteri(gl.TEXTURE_2D,k,v); return t; });
+    kam.u = {C:U('uC'),P:U('uP'),E:U('uE'),R:U('uR'),T:U('uT'),N:U('uN')}; gl.bindVertexArray(gl.createVertexArray()); gl.viewport(0,0,W,H);
+    cv.addEventListener('webglcontextlost', () => { kam.ok = false; });
+    kam.gl = gl; kam.cv = cv; kam.ok = true;
+  } catch(e){ console.warn('Kamui shader unavailable, using the simple version:', e.message); }
+}
+function kamUpload(){                                                                                    // once per new mask: the frame, its own mask, and the empty room for that moment
+  if(!RELIT.ready || (RELIT.mask !== maskCount && frameNow - RELIT.at > 80)) buildPatch();
+  kamNear.globalCompositeOperation = 'source-over'; kamNear.clearRect(0,0,W,H); kamNear.drawImage(haloC,0,0,W,H); kamNear.drawImage(haloUp,0,0,W,H); kamNear.globalCompositeOperation = 'source-in'; kamNear.drawImage(patchC,0,0);
+  kamBg.drawImage(kamPairC,0,0); kamBg.drawImage(kamNearC,0,0);
+  const gl = kam.gl; gl.pixelStorei(gl.UNPACK_PREMULTIPLY_ALPHA_WEBGL,false);
+  [kamPairC,kamBgC,maskC].forEach((c,i) => { gl.activeTexture(gl.TEXTURE0+i); gl.texImage2D(gl.TEXTURE_2D,0,gl.RGBA,gl.RGBA,gl.UNSIGNED_BYTE,c); if(i < 2) gl.generateMipmap(gl.TEXTURE_2D); });
+}
+const kamPull = e => e < KAM.in ? 0 : e < KAM.gone ? Math.pow((e-KAM.in)/(KAM.gone-KAM.in),3.9) : e < KAM.back ? 1 : e < KAM.home ? Math.pow(1-(e-KAM.back)/(KAM.home-KAM.back),3.9) : 0;   // how much of you has gone down the drain
+const spring = (t,k,w) => t < 0 ? 0 : Math.exp(-t*k)*Math.cos(t*w);
+function kamTwist(e){                                                                                    // how far the room is wound up; it overshoots when released
+  const a = e < KAM.gone ? Math.pow(sstep(e/KAM.gone),1.3) : spring(e-KAM.gone,6,13), b = e < KAM.back-.5 ? 0 : e < KAM.back ? sstep((e-KAM.back+.5)/.5) : e < KAM.home ? 1-.75*sstep((e-KAM.back)/(KAM.home-KAM.back)) : .25*spring(e-KAM.home,6,12);
+  return 2.3*(a+b);
+}
+function drawKamui(j, e){
+  if(j.seen !== maskCount || !j.up){ if(!kam.paired) kamPair.drawImage(video,0,0,W,H); j.seen = maskCount; j.up = true; kamUpload(); }
+  // centre: your right eye when the face is found, else the middle of the head. It follows you while nothing is being pulled, then stays put.
+  const q = faceEyes && faceEyes[0], tx = q ? q.x : tpBox.cx, ty = q ? q.y : tpBox.y0+Math.min(tpBox.h*.4,170);
+  if(!j.c || (q && !j.eyed && e < KAM.in+.35)) j.c = [tx,ty]; if(q) j.eyed = true;
+  if(e < KAM.in+.2 || (e > KAM.gone+.3 && e < KAM.back-.5)){ const f = 1-Math.exp(-12*Math.max(0,e-(j.le||0))); j.c[0] += (tx-j.c[0])*f; j.c[1] += (ty-j.c[1])*f; } j.le = e;
+  const [cx,cy] = j.c;
+  if(e < KAM.in || !j.R || (e > KAM.gone+.3 && e < KAM.back)) j.R = Math.min(1150,Math.max(...[[tpBox.x0,tpBox.y0],[tpBox.x1,tpBox.y0],[tpBox.x0,tpBox.y1],[tpBox.x1,tpBox.y1]].map(([x,y]) => Math.hypot(x-cx,y-cy)))*1.04+40);
+  const N = avgDt > .03 ? 6 : avgDt > .021 ? 9 : KAM.N, P = new Float32Array(KAM.N*4);
+  for(let k=0;k<N;k++){ const t = Math.max(0,e-KAM.shutter*(k/N)), u = kamPull(t); P.set([u*j.R*j.R, 1+.9*u*u, 1.35+1.5*u, kamTwist(t)],k*4); }
+  const str = Math.min(1,Math.max(pulse(e,.12,1.25,KAM.gone-.05,KAM.gone+.22), .95*pulse(e,KAM.back-.55,KAM.back,KAM.home-.35,KAM.home+.25))), pull = kamPull(e);
+  const r1 = e-KAM.gone, r2 = e-KAM.home, rt = r2 > 0 ? r2 : r1, rip = rt > 0 && rt < .7 ? (1-rt/.7)*(r2 > 0 ? .6 : 1) : 0;
+  const gl = kam.gl, u = kam.u; gl.uniform2f(u.C,cx,cy); gl.uniform4fv(u.P,P); gl.uniform1i(u.N,N); gl.uniform1f(u.T,e);
+  gl.uniform4f(u.E,str,300+130*str,2.1,e*2.6+pull*3); gl.uniform4f(u.R,40+rt*1500,rip,60+rt*70,44*str*sstep((e-.8)/1.2)); gl.drawArrays(gl.TRIANGLES,0,3);
+  ctx.save(); ctx.globalAlpha = sstep(e/.3)*(1-sstep((e-KAM.home-.45)/.6)); ctx.drawImage(kam.cv,0,0); ctx.restore();
+  const eye = Math.max(pulse(e,.03,.2,KAM.in+.15,KAM.in+.5), pulse(e,KAM.home-.1,KAM.home+.05,KAM.dur-.6,KAM.dur-.1)); if(eye > .01 && q) drawRedEyes(eye,e,[q]);
+  once(j,'pop',e >= KAM.gone,() => addShake(9,.3)); once(j,'home',e >= KAM.home,() => addShake(5,.25));
+  if(e > KAM.in && e < KAM.gone) addShake(1+3*pull,.05);
+}
+
 function drawTeleport(j,e,d,dt){
   const T = TPS[j.id]; if(!T) return;
   const vz = vanishAmount(e,d,j.vt), rising = vz > j.lastV; j.lastV = vz; updateBox();
+  if(j.warp){ if(kam.ok){ drawKamui(j,e); return; } j.warp = false; }
   T.draw(j,e,d,dt,vz,rising,tpBox,j.vt);
 }
 function startTeleport(id){
@@ -1342,6 +1446,7 @@ function startTeleport(id){
   for(let i=jutsus.length-1;i>=0;i--) if(jutsus[i].vanish) jutsus.splice(i,1);
   const j = {type:'tp', id, t0:frameNow, dur:T.dur, vanish:true, vt:T.vt, dstyle:{fn:DS[T.style], edge:T.edge}, lastV:0, x:W/2, y:H/2, size:140, sx:W/2, sy:H/2};
   jutsus.push(j);
+  if(id === 'kamui'){ initKamui(); if(kam.ok && plateTicks >= 3){ j.warp = true; j.dur = KAM.dur; kam.paired = false; banner = null; return; } }
   banner = {text:T.jp, sub:T.name, color:T.color, t0:frameNow, dur:2400};
 }
 const fxSel = document.getElementById('fxsel');                                                            // try any effect without the hand sign
@@ -1588,11 +1693,11 @@ function frameInner(){
   hud.textContent = seen.length ? seen.join('  +  ') : 'Show a hand sign';
 
   updateParticles(dt);
-  const vj = jutsus.find(x => x.vanish), vcrows = vj && vj.type === 'crows';
-  dimNow += ((vcrows ? 1 : busy ? .55 : 1) - dimNow)*Math.min(1,dt*(vcrows ? 20 : 8)); video.style.filter = dimNow > .995 ? 'none' : `brightness(${dimNow.toFixed(3)})`;
-  stageEl.classList.toggle('cine', !!vcrows); if(!vcrows) faceEyes = null;
+  const vj = jutsus.find(x => x.vanish), vcrows = vj && vj.type === 'crows', cine = vcrows || !!(vj && vj.warp);
+  dimNow += ((cine ? 1 : busy ? .55 : 1) - dimNow)*Math.min(1,dt*(cine ? 20 : 8)); video.style.filter = dimNow > .995 ? 'none' : `brightness(${dimNow.toFixed(3)})`;
+  stageEl.classList.toggle('cine', !!cine); if(!cine) faceEyes = null;
   dissStyle = vj ? vj.dstyle : DISS_DEFAULT;
-  drawCover(vj ? vanishAmount(Math.max(0,(now-vj.t0)/1000), vj.dur, vj.vt) : 0);   // hide the person behind the learned background
+  if(!(vj && vj.warp)) drawCover(vj ? vanishAmount(Math.max(0,(now-vj.t0)/1000), vj.dur, vj.vt) : 0);   // hide the person behind the learned background
   const gE = vcrows ? (now-vj.t0)/1000 : 0, gAmt = !vcrows ? 0 : vj.flock ? .5*Math.max(pulse(gE,.30,.42,2.6,3.7), pulse(gE,5.2,6.3,7.7,8.55)) : Math.max(pulse(gE,.05,.25,.9,1.7), pulse(gE,vj.dur-vj.vt.down-.15,vj.dur-vj.vt.down+.1,vj.dur-.5,vj.dur)), gKey = Math.round(gAmt*50);
   if(gKey !== lastGrade){ lastGrade = gKey; stageEl.style.filter = gKey ? `saturate(${(1-.85*gKey/50).toFixed(2)}) brightness(${(1+.18*gKey/50).toFixed(2)}) contrast(${(1+.12*gKey/50).toFixed(2)})` : ''; }   // cinematic grade on video + cover alike
   if(!vcrows && keyVid && !keyVid.paused) keyVid.pause();
@@ -1664,7 +1769,7 @@ document.getElementById('go').onclick = async () => {
   hud.textContent = 'Starting…';
   try { await init(); } catch(e){ hud.textContent = 'Error: ' + e.message; console.error(e); }
 };
-window.fx = {c3d, buildPatch, RELIT, trackPrayer, initCrow3D, crowShot(list){ initCrow3D(); for(const q of list) c3Put(q.lo ? c3d.crow : c3d.crowHi, q.p, q.f, q.r||0, q.s, q.ph, 1); c3d.solidN = c3d.crow.n; c3Render(); return c3d.cv.toDataURL(); }, c3Feather, crowBuildAll(){ while(!crowReady) buildCrowChunk(1000); }, crowSheet(frames, views, cell){ const c = mk(frames.length*cell, views.length*cell), x = c.getContext('2d'); x.fillStyle='#4b5d73'; x.fillRect(0,0,c.width,c.height); frames.forEach((f,i)=>views.forEach((v,j)=>x.drawImage(crowAtlas, f*CROW.CELL, v*CROW.CELL, CROW.CELL, CROW.CELL, i*cell, j*cell, cell, cell))); return c.toDataURL('image/png'); }, segStats(){ return {ready:!!segmenter, test:!!(segmenter&&segmenter.test), masks:maskCount, plateTicks}; }, loadKeyBlob(b,m){ if(m!==undefined) keyMode = m; return setKeyClip(b,false); }, resetPlate(){ plateCtx.clearRect(0,0,640,360); tinyCtx.clearRect(0,0,64,36); plateTicks=0; }, testPerson(cx,cy,rx,ry){ segmenter = {test:true}; maskCtx.clearRect(0,0,SW,SH); maskCtx.fillStyle='#000'; maskCtx.beginPath(); maskCtx.ellipse(cx/4,cy/4,rx/4,ry/4,0,0,7); maskCtx.fill(); personPts=[]; for(let i=0;i<800;i++){ const a=Math.random()*6.28, r=Math.sqrt(Math.random()); personPts.push([cx+Math.cos(a)*rx*r, cy+Math.sin(a)*ry*r]); } personCenter=[cx,cy]; for(let y=0;y<LH;y++) for(let x=0;x<LW;x++){ const px=(x+.5)*8, py=(y+.5)*8, inside=((px-cx)/rx)**2+((py-cy)/ry)**2<=1; personLow[y*LW+x]=inside?1:0; personDil[y*LW+x]=inside?1:0; } }, jutsuAge(){ return jutsus[0] ? (performance.now()-jutsus[0].t0)/1000 : -1; }, holdHand(x,y,size){ setInterval(()=>{ lastHand = {x,y,size,t:performance.now()}; },30); }, startJutsu, startTeleport, playEffect, TPS, COMBOS, jutsus, spawn, testBlast(){ charge = {t:2.5,size0:100,lost:0,x:W/2,y:H/2}; fireBlast(); }};
+window.fx = {c3d, kam, KAM, buildPatch, RELIT, trackPrayer, initCrow3D, crowShot(list){ initCrow3D(); for(const q of list) c3Put(q.lo ? c3d.crow : c3d.crowHi, q.p, q.f, q.r||0, q.s, q.ph, 1); c3d.solidN = c3d.crow.n; c3Render(); return c3d.cv.toDataURL(); }, c3Feather, crowBuildAll(){ while(!crowReady) buildCrowChunk(1000); }, crowSheet(frames, views, cell){ const c = mk(frames.length*cell, views.length*cell), x = c.getContext('2d'); x.fillStyle='#4b5d73'; x.fillRect(0,0,c.width,c.height); frames.forEach((f,i)=>views.forEach((v,j)=>x.drawImage(crowAtlas, f*CROW.CELL, v*CROW.CELL, CROW.CELL, CROW.CELL, i*cell, j*cell, cell, cell))); return c.toDataURL('image/png'); }, segStats(){ return {ready:!!segmenter, test:!!(segmenter&&segmenter.test), masks:maskCount, plateTicks}; }, loadKeyBlob(b,m){ if(m!==undefined) keyMode = m; return setKeyClip(b,false); }, resetPlate(){ plateCtx.clearRect(0,0,640,360); tinyCtx.clearRect(0,0,64,36); plateTicks=0; }, testPerson(cx,cy,rx,ry){ segmenter = {test:true}; maskCtx.clearRect(0,0,SW,SH); maskCtx.fillStyle='#000'; maskCtx.beginPath(); maskCtx.ellipse(cx/4,cy/4,rx/4,ry/4,0,0,7); maskCtx.fill(); personPts=[]; for(let i=0;i<800;i++){ const a=Math.random()*6.28, r=Math.sqrt(Math.random()); personPts.push([cx+Math.cos(a)*rx*r, cy+Math.sin(a)*ry*r]); } personCenter=[cx,cy]; for(let y=0;y<LH;y++) for(let x=0;x<LW;x++){ const px=(x+.5)*8, py=(y+.5)*8, inside=((px-cx)/rx)**2+((py-cy)/ry)**2<=1; personLow[y*LW+x]=inside?1:0; personDil[y*LW+x]=inside?1:0; } }, jutsuAge(){ return jutsus[0] ? (performance.now()-jutsus[0].t0)/1000 : -1; }, holdHand(x,y,size){ setInterval(()=>{ lastHand = {x,y,size,t:performance.now()}; },30); }, startJutsu, startTeleport, playEffect, TPS, COMBOS, jutsus, spawn, testBlast(){ charge = {t:2.5,size0:100,lost:0,x:W/2,y:H/2}; fireBlast(); }};
 </script>
 </body>
 </html>

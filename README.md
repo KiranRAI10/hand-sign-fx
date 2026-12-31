@@ -53,8 +53,10 @@ Pick it in the selector at the bottom right and press **T** (or **▶ T**). For 
 
 ## Start it (Windows)
 
-Double-click `start.bat`. It gets the latest version, starts the server and opens the page without using old cached files. The page shows its version (currently **v8**) on the start screen and at the bottom right.
+Double-click `start.bat`. It gets the latest version, starts the server and opens the page without using old cached files. The page shows its version (currently **v9**) on the start screen and at the bottom right.
 
 **v7, cleaner invisibility:** the patch that hides you is re-lit from the live wall around you, so it no longer shows as a lighter outline, and your real shadow on the wall is hidden together with you. The added fake shadow is gone. This applies to all vanish effects.
 
 **v8, fewer and better:** the seven single-sign particle effects and ten of the teleports were removed because they looked plain. The nine techniques that remain are the ones worth rebuilding to the standard of the crows.
+
+**v9, Kamui rebuilt:** nothing is drawn on top of you any more. A WebGL2 shader bends the live camera picture itself: you are cut out with the person mask and drained into your right eye along a real spiral-sink path, while the wall twists, creases and springs back. Then the room is empty, and the same path runs backwards to bring you out. Motion blur averages up to twelve instants per picture. Browsers without WebGL2 get the old, simpler version.
