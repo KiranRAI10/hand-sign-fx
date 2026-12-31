@@ -53,7 +53,7 @@ Pick it in the selector at the bottom right and press **T** (or **▶ T**). For 
 
 ## Start it (Windows)
 
-Double-click `start.bat`. It gets the latest version, starts the server and opens the page without using old cached files. The page shows its version (currently **v11**) on the start screen and at the bottom right.
+Double-click `start.bat`. It gets the latest version, starts the server and opens the page without using old cached files. The page shows its version (currently **v12**) on the start screen and at the bottom right.
 
 **v7, cleaner invisibility:** the patch that hides you is re-lit from the live wall around you, so it no longer shows as a lighter outline, and your real shadow on the wall is hidden together with you. The added fake shadow is gone. This applies to all vanish effects.
 
@@ -67,3 +67,5 @@ Double-click `start.bat`. It gets the latest version, starts the server and open
 - **Best:** press **R** (or *Scan room*) and step out of view for a few seconds. The app photographs the empty room and shows it, matched to the current light, while you are hidden. It also does this by itself whenever nobody is in view. The picture stays in your browser's local storage on your computer. If the camera has moved too far, it is dropped and you are asked to scan again.
 - **Without a scan:** the part behind you is worked out by continuing the edges and patterns around you. This is a guess, and on a background of several colours your real shadow can remain visible.
 - Raised fingers are no longer cut off: the tracked hand is added to the body mask.
+
+**v12, call mode:** press **C** (or *Call mode*) to hide every menu, label and the mouse pointer, so only the picture and the effects are left. Press **C** again to bring them back. Hand signs and the **T**, **R** and **M** keys keep working. To use it in a video call on a PC: capture this browser window in OBS Studio (*Window Capture*), crop off the browser bars, click *Start Virtual Camera*, and pick *OBS Virtual Camera* in the call. Keep the app window visible, not minimized or fully covered. Messages about a room scan you start yourself still show.

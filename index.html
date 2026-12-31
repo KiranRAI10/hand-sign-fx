@@ -11,6 +11,7 @@
   video,canvas{position:absolute;inset:0;width:100%;height:100%;transform:scaleX(-1)}
   video{object-fit:fill}
   #hud,#seq,#tools,#legend{transition:opacity .25s} .cine #hud,.cine #seq,.cine #tools,.cine #legend{opacity:0}
+  .call #hud,.call #seq,.call #tools,.call #legend{visibility:hidden} .call{cursor:none}   /* call mode: nothing but the picture, for OBS and video calls */
   #ver{font-size:11px;opacity:.6}
   #hud{position:absolute;left:12px;top:12px;font-size:14px;line-height:1.5;text-shadow:0 1px 4px #000;z-index:5}
   #seq{position:absolute;left:12px;bottom:12px;z-index:5;font-size:34px;display:flex;gap:8px;align-items:center;text-shadow:0 2px 6px #000}
@@ -36,7 +37,7 @@
   <div id="scannote" style="display:none;position:absolute;left:50%;top:38%;transform:translate(-50%,-50%);z-index:5;padding:14px 22px;border-radius:12px;background:rgba(8,10,16,.82);color:#fff;font:600 22px system-ui,sans-serif;text-align:center;pointer-events:none"></div>
   <div id="seq"><em>sign a combo…</em></div>
   <div id="tools">
-    <span id="ver">v11</span> <span id="keystate"></span>
+    <span id="ver">v12</span> <span id="keystate"></span>
     <select id="fxsel" title="Try an effect without the hand sign (press T)"></select><button id="fxgo" title="Play it (T)">▶ T</button>
     <label class="btn" title="Optional: play your own green-screen crow clip during the Itachi technique. Use only clips you are licensed to use (e.g. CC0).">🐦 Crow clip
       <input id="keyfile" type="file" accept="video/*" hidden></label>
@@ -46,6 +47,7 @@
     <label class="btn" title="Optional: use your own crow-call recording (WAV/MP3/OGG). Only use recordings you are licensed to use (e.g. CC0).">🔉 Crow sound
       <input id="cawfile" type="file" accept="audio/*" hidden></label>
     <button id="scan">📷 Scan room</button>
+    <button id="callmode" title="Hide all menus, for OBS and video calls (C brings them back)">🎥 Call mode</button>
     <button id="keyclear" title="Remove clip">✕</button>
     <button id="mute" title="Mute (M)">🔊</button>
   </div>
@@ -64,7 +66,7 @@
   </div>
 </div>
 <div id="start">
-  <h1>Hand Sign FX <small style="font-size:14px;opacity:.6">version 11</small></h1>
+  <h1>Hand Sign FX <small style="font-size:14px;opacity:.6">version 12</small></h1>
   <div>Show a hand sign to the camera. Video never leaves your device.</div>
   <button id="go">Start camera</button>
 </div>
@@ -285,7 +287,7 @@ let segmenter = null, plateTicks = 0, personPts = [], personCenter = null;
 // The segmenter lives in a hidden iframe (segment.html): a separate page = separate WebAssembly/GL state, so it cannot disturb the hand model.
 let segFrame = null, segBusy = false, segBusyAt = 0, maskCount = 0;
 function initSegmenter(){
-  segFrame = document.createElement('iframe'); segFrame.src = './segment.html?v=11';
+  segFrame = document.createElement('iframe'); segFrame.src = './segment.html?v=12';
   segFrame.style.cssText = 'position:absolute;left:-10px;top:-10px;width:1px;height:1px;opacity:0;pointer-events:none;border:0';
   document.body.appendChild(segFrame);
   addEventListener('message', ev => {
@@ -462,7 +464,7 @@ const patchC = mk(W,H), patchCtx = patchC.getContext('2d'), haloUp = mk(320,180)
 function buildPatch(){                                                                                   // learned background + relighting, once per new mask
   if(room.ok){ let fits = false; const first = !RELIT.ready; try { fits = roomPatch(first); } catch(e){ console.warn('room picture failed', e); }
     if(fits){ patchCtx.globalCompositeOperation = 'source-over'; patchCtx.drawImage(roomFitC,0,0); for(const c of [haloCtx,haloUpCtx]){ c.fillStyle = '#000'; c.fillRect(0,0,320,180); } RELIT.ready = true; RELIT.mask = maskCount; RELIT.at = frameNow; return; }
-    roomForget(); roomSay('The camera has moved, so the saved room no longer fits. Press R to scan it again.', 6000); }
+    roomForget(); if(!stageEl.classList.contains('call')) roomSay('The camera has moved, so the saved room no longer fits. Press R to scan it again.', 6000); }
   const g = patchCtx; g.globalCompositeOperation = 'source-over'; g.fillStyle = '#0b0d12'; g.fillRect(0,0,W,H); let ok = false; try { ok = relight(); } catch(e){ console.warn('relighting failed', e); }
   g.drawImage(tinyC,0,0,W,H); g.drawImage(fillC,0,0,W,H); g.drawImage(plateC,0,0,W,H);
   if(ok){ g.globalCompositeOperation = 'lighter'; g.drawImage(addC,0,0,W,H); g.globalCompositeOperation = 'difference'; g.drawImage(subC,0,0,W,H); g.globalCompositeOperation = 'source-over'; g.drawImage(flatC,0,0,W,H); }
@@ -1652,6 +1654,10 @@ function startTeleport(id){
   banner = {text:T.jp, sub:T.name, color:T.color, t0:frameNow, dur:2400};
 }
 roomBtn.onclick = () => { roomBtn.blur(); roomScan(); }; addEventListener('keydown', e => { if((e.key === 'r' || e.key === 'R') && !e.ctrlKey && !e.metaKey && !e.altKey && document.activeElement?.tagName !== 'SELECT') roomScan(); }); roomState(); roomLoad();
+const callBtn = document.getElementById('callmode');                                                       // not remembered on reload, so the menus can never seem lost
+function setCallMode(on){ stageEl.classList.toggle('call', on); callBtn.blur(); roomSay(on ? 'Call mode on. Press C to bring the menus back' : '', 2500); }
+callBtn.onclick = () => setCallMode(true);
+addEventListener('keydown', e => { if((e.key === 'c' || e.key === 'C') && !e.repeat && !e.ctrlKey && !e.metaKey && !e.altKey && document.activeElement?.tagName !== 'SELECT' && !document.getElementById('start')) setCallMode(!stageEl.classList.contains('call')); });
 const fxSel = document.getElementById('fxsel');                                                            // try any effect without the hand sign
 function playEffect(id){
   if(id === 'kamehameha'){ const h = lastHand && frameNow-lastHand.t < 600 ? lastHand : {x:W/2,y:H*.55}; charge = {t:2, size0:100, lost:0, x:h.x, y:h.y}; fireBlast(); return; }
