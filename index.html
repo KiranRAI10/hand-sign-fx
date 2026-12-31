@@ -455,6 +455,7 @@ const halfC = mk(320,180), halfCtx = halfC.getContext('2d'), lowC = mk(LW,LH), l
 const relS = [0,1,2].map(() => new Float32Array(LW*LH)), relIn = new Float32Array(LW*LH), relR = new Float32Array(LW*LH), relSoft = new Float32Array(LW*LH);
 const addC = mk(LW,LH), addCtx = addC.getContext('2d'), addImg = addCtx.createImageData(LW,LH), subC = mk(LW,LH), subCtx = subC.getContext('2d'), subImg = subCtx.createImageData(LW,LH);
 const haloC = mk(LW,LH), haloCtx = haloC.getContext('2d'), haloImg = haloCtx.createImageData(LW,LH);
+const flatC = mk(LW,LH), flatCtx = flatC.getContext('2d'), flatImg = flatCtx.createImageData(LW,LH), relE = new Float32Array(LW*LH), relE2 = new Float32Array(LW*LH);
 function lowOf(...layers){ halfCtx.clearRect(0,0,320,180); for(const l of layers) halfCtx.drawImage(l,0,0,320,180); lowCtx.clearRect(0,0,LW,LH); lowCtx.drawImage(halfC,0,0,LW,LH); return lowCtx.getImageData(0,0,LW,LH).data; }
 function relight(){
   const N = LW*LH, live = lowOf(sentC), plate = lowOf(tinyC, plateC), first = !RELIT.ready; RELIT.ready = true;
@@ -462,8 +463,9 @@ function relight(){
   growMask(relIn, relR, RELIT.reach); growMask(relIn, relSoft, RELIT.reach-5);
   const cells = [[],[]]; for(let i=0;i<N;i++) if(relR[i] > 0) cells[((i%LW)+((i/LW)|0))&1].push(i);
   if(cells[0].length + cells[1].length > N*.97) return false;                                            // nothing of the room left to take colours from
-  const nb = [], keep = i => k => { const m = Math.max(Math.abs(plate[i*4]-plate[k*4]), Math.abs(plate[i*4+1]-plate[k*4+1]), Math.abs(plate[i*4+2]-plate[k*4+2])); return sstep((m-RELIT.edge)/RELIT.edge); };
-  for(const half of cells) for(const i of half){ const x = i%LW, y = (i/LW)|0, l = []; if(x > 0) l.push(i-1); if(x < LW-1) l.push(i+1); if(y > 0) l.push(i-LW); if(y < LH-1) l.push(i+LW); nb.push(l, l.map(keep(i))); }
+  relE.fill(0); const nb = [], keep = i => k => { const m = Math.max(Math.abs(plate[i*4]-plate[k*4]), Math.abs(plate[i*4+1]-plate[k*4+1]), Math.abs(plate[i*4+2]-plate[k*4+2])); return sstep((m-RELIT.edge)/RELIT.edge); };
+  for(const half of cells) for(const i of half){ const x = i%LW, y = (i/LW)|0, l = []; if(x > 0) l.push(i-1); if(x < LW-1) l.push(i+1); if(y > 0) l.push(i-LW); if(y < LH-1) l.push(i+LW); const w = l.map(keep(i)); relE[i] = Math.max(...w); nb.push(l, w); }
+  growMask(relE, relE2, 2);                                                                              // cells near a real edge keep the detailed picture; plain wall uses the smooth solution, which cannot show hairline seams
   for(let c=0;c<3;c++){ const U = relS[c];
     let mean = 0, mn = 0; if(first){ for(let i=0;i<N;i++) if(!relR[i]){ mean += live[i*4+c]; mn++; } mean /= mn||1; }
     for(let i=0;i<N;i++) if(!relR[i]) U[i] = live[i*4+c]; else if(first) U[i] = mean;
@@ -472,15 +474,16 @@ function relight(){
     for(let it=0; it<(first ? 220 : 40); it++){ q = 0;                                                    // red-black over-relaxation; later frames start from the previous answer
       for(const half of cells) for(const i of half){ const l = nb[q*2]; let v = rhs[q]; for(let k=0;k<l.length;k++) v += U[l[k]]; U[i] += 1.9*(v/l.length-U[i]); q++; } } }
   for(let i=0;i<N;i++){ const a = i*4;
-    for(let c=0;c<3;c++){ const d = Math.max(0,Math.min(255,relS[c][i]))-plate[a+c]; addImg.data[a+c] = d > 0 ? d : 0; subImg.data[a+c] = d < 0 ? -d : 0; }
+    for(let c=0;c<3;c++){ const d = Math.max(0,Math.min(255,relS[c][i]))-plate[a+c]; addImg.data[a+c] = d > 0 ? d : 0; subImg.data[a+c] = d < 0 ? -d : 0; flatImg.data[a+c] = relS[c][i]; }
+    flatImg.data[a+3] = relR[i] ? 255*(1-Math.min(1,relE2[i]*1.5)) : 0;
     addImg.data[a+3] = subImg.data[a+3] = 255; haloImg.data[a+3] = relSoft[i] ? 255 : 0; }
-  addCtx.putImageData(addImg,0,0); subCtx.putImageData(subImg,0,0); haloCtx.putImageData(haloImg,0,0); return true;
+  addCtx.putImageData(addImg,0,0); subCtx.putImageData(subImg,0,0); haloCtx.putImageData(haloImg,0,0); flatCtx.putImageData(flatImg,0,0); return true;
 }
 const patchC = mk(W,H), patchCtx = patchC.getContext('2d'), haloUp = mk(320,180), haloUpCtx = haloUp.getContext('2d');
 function buildPatch(){                                                                                   // learned background + relighting, once per new mask
   const g = patchCtx; g.globalCompositeOperation = 'source-over'; g.fillStyle = '#0b0d12'; g.fillRect(0,0,W,H); g.drawImage(tinyC,0,0,W,H); g.drawImage(plateC,0,0,W,H);
   let ok = false; try { ok = relight(); } catch(e){ console.warn('relighting failed', e); }
-  if(ok){ g.globalCompositeOperation = 'lighter'; g.drawImage(addC,0,0,W,H); g.globalCompositeOperation = 'difference'; g.drawImage(subC,0,0,W,H); g.globalCompositeOperation = 'source-over'; }
+  if(ok){ g.globalCompositeOperation = 'lighter'; g.drawImage(addC,0,0,W,H); g.globalCompositeOperation = 'difference'; g.drawImage(subC,0,0,W,H); g.globalCompositeOperation = 'source-over'; g.drawImage(flatC,0,0,W,H); }
   haloUpCtx.clearRect(0,0,320,180); if(ok){ haloUpCtx.filter = 'blur(7px)'; haloUpCtx.drawImage(haloC,0,0,320,180); haloUpCtx.filter = 'none'; }
   RELIT.mask = maskCount; RELIT.at = frameNow;
 }
