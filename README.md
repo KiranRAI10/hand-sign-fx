@@ -1,6 +1,6 @@
 # Hand Sign FX
 
-Show a hand sign to your webcam and get particle effects. Runs fully in the browser with MediaPipe; video never leaves your device.
+Show a hand sign to your webcam and trigger anime techniques. Runs fully in the browser with MediaPipe; video never leaves your device.
 
 ## Run
 ```bash
@@ -8,10 +8,7 @@ python3 -m http.server 8000
 ```
 Open http://localhost:8000 and click **Start camera** (needs localhost or https).
 
-## Signs
-Open palm: energy burst. Fist: fire. Victory: lightning. Point up: light trail. Thumb up: confetti. I love you: hearts. Thumb down: dark smoke.
-
-## Anime techniques (hold each sign ~0.2s, within 3.5s of each other)
+## Techniques (hold each sign ~0.2s, within 3.5s of each other)
 | Combo | Technique |
 |---|---|
 | ✋ ✊ ✋ | Rasengan – spinning chakra sphere that follows your palm |
@@ -20,6 +17,8 @@ Open palm: energy burst. Fist: fire. Victory: lightning. Point up: light trail. 
 | 👎 ✊ | Amaterasu – black flames on your hand |
 | 🤟 ✌️ (or 👍 ✌️) | Domain Expansion – the room turns into a purple void |
 | ✌️ ✊ | Itachi's Crow Substitution – your body dissolves from the edges into a flock of crows (with ember edge, smoke, motion-blurred wing-flapping crows, synthesised caws and wing beats), you vanish from the camera, then fade back |
+| 🤟 ✊ ✋ | Kamui – you are sucked into a vortex and come back |
+| 🤟 ☝️ ✋ | Sling Ring – you leave through a ring of sparks |
 | two palms together, then pull apart or thrust forward | Kamehameha blast |
 
 Combos and thresholds are defined in the `COMBOS` array and `updateCharge` in `index.html`.
@@ -41,17 +40,8 @@ After the crows vanish you, a second flock flies back in and re-forms your image
 
 **Itachi look:** the flock moves as one swirling river (shared vortex and wind, denser far crows, smoky trails) under a blood-red moon. While you are gone it keeps circling where you stood, then flies the same path in reverse to re-form you, ending with a feather-and-smoke burst.
 
-## Teleports (press T)
-Pick an effect in the selector at the bottom right and press **T** (or the **T** button). Stand still in front of the camera for 2-3 seconds first so the app learns your background; then you vanish and re-appear for real. Karasu Bunshin (the crows) is in the list too.
-
-Instant Transmission · Ranger Teleport (cycles Red/Blue/Yellow/Pink/Green/White) · Kawarimi (log substitution) · Kamui (vortex) · BAMF! · Hiraishin · Sling Ring (portal) · Shunshin (leaves) · Apparition · Mjölnir (lightning + rainbow beam) · Speed Force · Jack Out (code rain).
-
-All twelve are original code written for this project, inspired by the moments they are named after (no code, images or sound taken from any other project).
-
-### Hand signs for the teleports
-Every teleport starts with a rare sign (👍, 👎 or 🤟) followed by two more, so ordinary hand movement does not set them off:
-👍☝️✋ Instant Transmission · 👍✋✊ Ranger · 👍✊✌️ Mjölnir · 👍☝️✊ Speed Force · 👎✋☝️ Apparition · 👎✌️✋ Jack Out · 👎☝️✌️ Kawarimi · 👎✋✌️ Hiraishin · 🤟✊✋ Kamui · 🤟✋✊ BAMF! · 🤟☝️✋ Sling Ring · 🤟✊☝️ Shunshin.
-Hold each sign about 0.2 s. (The T key still works too.)
+## Try an effect without the hand sign
+Pick it in the selector at the bottom right and press **T** (or **▶ T**). For the effects that make you vanish, stay in front of the camera for 2-3 seconds first so the app learns your background.
 
 **Itachi, v3:** tuned against a reference clip (watched frame by frame, nothing copied): a red flash, then you burst into a dense mass of dark crows and separate black feathers within about a second, the picture goes washed-out grey during the burst, the room stays empty with feathers drifting down and a faint shadow of where you stood, then a second burst brings you back.
 
@@ -63,6 +53,8 @@ Hold each sign about 0.2 s. (The T key still works too.)
 
 ## Start it (Windows)
 
-Double-click `start.bat`. It gets the latest version, starts the server and opens the page without using old cached files. The page shows its version (currently **v7**) on the start screen and at the bottom right.
+Double-click `start.bat`. It gets the latest version, starts the server and opens the page without using old cached files. The page shows its version (currently **v8**) on the start screen and at the bottom right.
 
 **v7, cleaner invisibility:** the patch that hides you is re-lit from the live wall around you, so it no longer shows as a lighter outline, and your real shadow on the wall is hidden together with you. The added fake shadow is gone. This applies to all vanish effects.
+
+**v8, fewer and better:** the seven single-sign particle effects and ten of the teleports were removed because they looked plain. The nine techniques that remain are the ones worth rebuilding to the standard of the crows.
