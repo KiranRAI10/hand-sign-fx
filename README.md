@@ -59,8 +59,10 @@ Hold each sign about 0.2 s. (The T key still works too.)
 
 **Itachi, v5 (realistic crows):** the crow was rebuilt from real crow anatomy: a smooth sculpted body and heavy curved bill, dark eyes, ten primaries, ten secondaries and four tertials per wing, layered coverts and a twelve-feather tail. Wings spread and bend on the power stroke and fold on the way up. Shading is glossy blue-black with feather barbs, lit by the colour and brightness of your own room. Near crows use about 8,000 triangles, distant ones about 1,600. Still generated entirely by this project's code.
 
-**Itachi, v6 (one timed scene):** rebuilt to follow the reference clip beat by beat: a red ink flash and red eyes, your body floods with black and bursts into about 120 large crows, feathers rain down, the room stays empty, your shadow appears on the wall, and the crows slam back together into a black silhouette that turns back into you. The motion blur is real: each picture averages up to ten instants of the 3D scene. The camera picture is no longer dimmed, and the on-screen text hides during the technique. Trigger it with ✌️ ✊, or by bringing your palms together with fingers up (experimental).
+**Itachi, v6 (one timed scene):** rebuilt to follow the reference clip beat by beat: a red ink flash and red eyes, your body floods with black and bursts into about 120 large crows, feathers rain down, the room stays empty, and the crows slam back together into a black silhouette that turns back into you. The motion blur is real: each picture averages up to ten instants of the 3D scene. The camera picture is no longer dimmed, and the on-screen text hides during the technique. Trigger it with ✌️ ✊, or by bringing your palms together with fingers up (experimental).
 
 ## Start it (Windows)
 
-Double-click `start.bat`. It gets the latest version, starts the server and opens the page without using old cached files. The page shows its version (currently **v6**) on the start screen and at the bottom right.
+Double-click `start.bat`. It gets the latest version, starts the server and opens the page without using old cached files. The page shows its version (currently **v7**) on the start screen and at the bottom right.
+
+**v7, cleaner invisibility:** the patch that hides you is re-lit from the live wall around you, so it no longer shows as a lighter outline, and your real shadow on the wall is hidden together with you. The added fake shadow is gone. This applies to all vanish effects.

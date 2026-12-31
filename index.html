@@ -35,7 +35,7 @@
   <div id="fatal"><div class="box" id="fatalbox"></div></div>
   <div id="seq"><em>sign a combo…</em></div>
   <div id="tools">
-    <span id="ver">v6</span> <span id="keystate"></span>
+    <span id="ver">v7</span> <span id="keystate"></span>
     <select id="tpsel" title="Teleport effect (press T)"></select><button id="tpgo" title="Teleport (T)">T</button>
     <label class="btn" title="Optional: play your own green-screen crow clip during the Itachi technique. Use only clips you are licensed to use (e.g. CC0).">🐦 Crow clip
       <input id="keyfile" type="file" accept="video/*" hidden></label>
@@ -70,7 +70,7 @@
   </div>
 </div>
 <div id="start">
-  <h1>Hand Sign FX <small style="font-size:14px;opacity:.6">version 6</small></h1>
+  <h1>Hand Sign FX <small style="font-size:14px;opacity:.6">version 7</small></h1>
   <div>Show a hand sign to the camera. Video never leaves your device.</div>
   <button id="go">Start camera</button>
 </div>
@@ -386,7 +386,7 @@ let segmenter = null, plateTicks = 0, personPts = [], personCenter = null;
 // The segmenter lives in a hidden iframe (segment.html): a separate page = separate WebAssembly/GL state, so it cannot disturb the hand model.
 let segFrame = null, segBusy = false, segBusyAt = 0, maskCount = 0;
 function initSegmenter(){
-  segFrame = document.createElement('iframe'); segFrame.src = './segment.html?v=6';
+  segFrame = document.createElement('iframe'); segFrame.src = './segment.html?v=7';
   segFrame.style.cssText = 'position:absolute;left:-10px;top:-10px;width:1px;height:1px;opacity:0;pointer-events:none;border:0';
   document.body.appendChild(segFrame);
   addEventListener('message', ev => {
@@ -446,16 +446,55 @@ function learnBackground(){
   if(plateTicks % 6 === 0 || (plateTicks >= 3 && plateTicks < 6)) buildFill();   // also right away, so an early trigger never shows a black silhouette
 }
 
+// ---------- seamless hiding ----------
+// The learned background was filmed at other moments, so its brightness never quite matches, and your real shadow on the wall stays behind.
+// So the patch is re-lit: starting from the LIVE wall colours well around you, colours are flowed inwards (a Poisson solve), keeping the strong edges of the
+// learned background (posters, furniture) but dropping its soft gradients (shadows, exposure steps). The patch meets the live picture without a seam.
+const RELIT = {reach:15, edge:13, ready:false};                                                          // reach: how far around you is repainted, in 8 px cells; edge: smaller steps than this count as shadow
+const halfC = mk(320,180), halfCtx = halfC.getContext('2d'), lowC = mk(LW,LH), lowCtx = lowC.getContext('2d',{willReadFrequently:true});
+const relS = [0,1,2].map(() => new Float32Array(LW*LH)), relIn = new Float32Array(LW*LH), relR = new Float32Array(LW*LH), relSoft = new Float32Array(LW*LH);
+const addC = mk(LW,LH), addCtx = addC.getContext('2d'), addImg = addCtx.createImageData(LW,LH), subC = mk(LW,LH), subCtx = subC.getContext('2d'), subImg = subCtx.createImageData(LW,LH);
+const haloC = mk(LW,LH), haloCtx = haloC.getContext('2d'), haloImg = haloCtx.createImageData(LW,LH);
+function lowOf(...layers){ halfCtx.clearRect(0,0,320,180); for(const l of layers) halfCtx.drawImage(l,0,0,320,180); lowCtx.clearRect(0,0,LW,LH); lowCtx.drawImage(halfC,0,0,LW,LH); return lowCtx.getImageData(0,0,LW,LH).data; }
+function relight(){
+  const N = LW*LH, live = lowOf(sentC), plate = lowOf(tinyC, plateC), first = !RELIT.ready; RELIT.ready = true;
+  for(let i=0;i<N;i++) relIn[i] = personDil[i] > .12 ? 1 : 0;
+  growMask(relIn, relR, RELIT.reach); growMask(relIn, relSoft, RELIT.reach-5);
+  const cells = [[],[]]; for(let i=0;i<N;i++) if(relR[i] > 0) cells[((i%LW)+((i/LW)|0))&1].push(i);
+  if(cells[0].length + cells[1].length > N*.97) return false;                                            // nothing of the room left to take colours from
+  const nb = [], keep = i => k => { const m = Math.max(Math.abs(plate[i*4]-plate[k*4]), Math.abs(plate[i*4+1]-plate[k*4+1]), Math.abs(plate[i*4+2]-plate[k*4+2])); return sstep((m-RELIT.edge)/RELIT.edge); };
+  for(const half of cells) for(const i of half){ const x = i%LW, y = (i/LW)|0, l = []; if(x > 0) l.push(i-1); if(x < LW-1) l.push(i+1); if(y > 0) l.push(i-LW); if(y < LH-1) l.push(i+LW); nb.push(l, l.map(keep(i))); }
+  for(let c=0;c<3;c++){ const U = relS[c];
+    let mean = 0, mn = 0; if(first){ for(let i=0;i<N;i++) if(!relR[i]){ mean += live[i*4+c]; mn++; } mean /= mn||1; }
+    for(let i=0;i<N;i++) if(!relR[i]) U[i] = live[i*4+c]; else if(first) U[i] = mean;
+    const rhs = new Float32Array(nb.length/2); let q = 0;
+    for(const half of cells) for(const i of half){ const l = nb[q*2], w = nb[q*2+1]; let r = 0; for(let k=0;k<l.length;k++) r += w[k]*(plate[i*4+c]-plate[l[k]*4+c]); rhs[q++] = r; }
+    for(let it=0; it<(first ? 220 : 40); it++){ q = 0;                                                    // red-black over-relaxation; later frames start from the previous answer
+      for(const half of cells) for(const i of half){ const l = nb[q*2]; let v = rhs[q]; for(let k=0;k<l.length;k++) v += U[l[k]]; U[i] += 1.9*(v/l.length-U[i]); q++; } } }
+  for(let i=0;i<N;i++){ const a = i*4;
+    for(let c=0;c<3;c++){ const d = Math.max(0,Math.min(255,relS[c][i]))-plate[a+c]; addImg.data[a+c] = d > 0 ? d : 0; subImg.data[a+c] = d < 0 ? -d : 0; }
+    addImg.data[a+3] = subImg.data[a+3] = 255; haloImg.data[a+3] = relSoft[i] ? 255 : 0; }
+  addCtx.putImageData(addImg,0,0); subCtx.putImageData(subImg,0,0); haloCtx.putImageData(haloImg,0,0); return true;
+}
+const patchC = mk(W,H), patchCtx = patchC.getContext('2d'), haloUp = mk(320,180), haloUpCtx = haloUp.getContext('2d');
+function buildPatch(){                                                                                   // learned background + relighting, once per new mask
+  const g = patchCtx; g.globalCompositeOperation = 'source-over'; g.fillStyle = '#0b0d12'; g.fillRect(0,0,W,H); g.drawImage(tinyC,0,0,W,H); g.drawImage(plateC,0,0,W,H);
+  let ok = false; try { ok = relight(); } catch(e){ console.warn('relighting failed', e); }
+  if(ok){ g.globalCompositeOperation = 'lighter'; g.drawImage(addC,0,0,W,H); g.globalCompositeOperation = 'difference'; g.drawImage(subC,0,0,W,H); g.globalCompositeOperation = 'source-over'; }
+  haloUpCtx.clearRect(0,0,320,180); if(ok){ haloUpCtx.filter = 'blur(7px)'; haloUpCtx.drawImage(haloC,0,0,320,180); haloUpCtx.filter = 'none'; }
+  RELIT.mask = maskCount; RELIT.at = frameNow;
+}
+
 let dimNow = 1;                                                            // the camera picture is only dimmed while a glowing effect needs it
 function drawCover(amount){
-  if(amount <= .01 || !segmenter || plateTicks < 3) return;
+  if(amount <= .01 || !segmenter || plateTicks < 3){ if(!jutsus.some(x => x.vanish)) RELIT.ready = false; return; }
   buildDissolve(amount);
   const c = coverCtx;
   c.globalCompositeOperation='source-over'; c.globalAlpha=1; c.clearRect(0,0,W,H);
-  c.fillStyle='#0b0d12'; c.fillRect(0,0,W,H);
-  c.drawImage(tinyC,0,0,W,H);
-  c.drawImage(plateC,0,0,W,H);
-  c.globalCompositeOperation='destination-in'; c.drawImage(dissUp,0,0,W,H);                 // only where the body has turned to crows
+  if(!RELIT.ready || (RELIT.mask !== maskCount && frameNow - RELIT.at > 80)) buildPatch();
+  c.drawImage(dissUp,0,0,W,H);                                                              // where the body has gone ...
+  const around = sstep((amount-.45)/.5); if(around > 0){ c.globalAlpha = around; c.drawImage(haloUp,0,0,W,H); c.globalAlpha = 1; }   // ... and, once it is going, your real shadow around it
+  c.globalCompositeOperation='source-in'; c.drawImage(patchC,0,0);
   c.globalCompositeOperation='source-atop'; c.fillStyle=`rgba(0,0,0,${1-dimNow})`; c.fillRect(0,0,W,H);   // same dimming as the video
   c.globalCompositeOperation='source-over';
   ctx.drawImage(coverC,0,0);
@@ -1314,8 +1353,6 @@ function drawInk(j, e, d, dt, vz){
       g.globalCompositeOperation = 'destination-out'; g.drawImage(inkC,0,0); }
     ctx.globalAlpha = grade; ctx.drawImage(washC,0,0,W,H); ctx.globalAlpha = 1;
   }
-  const sh = gone > .9 ? pulse(e,4.4,5.4,INK.land-.3,INK.land+.1)*.2 : 0;                                    // your shadow on the wall gives you away
-  if(sh > .005){ ctx.save(); ctx.filter = 'blur(12px)'; ctx.globalAlpha = sh; ctx.drawImage(maskC,14,6,W,H); ctx.restore(); }
   const ink = Math.max(sstep((e-.62)/.55)*(e < 3 ? 1 : 0), e > 5 ? 1-sstep((e-(INK.land+.22))/.42) : 0);      // skin and clothes flood with black before they break up
   if(ink > .01 && gone < .999){ inkCtx.globalCompositeOperation = 'source-over'; inkCtx.clearRect(0,0,640,360); inkCtx.drawImage(maskC,0,0,640,360); inkCtx.globalCompositeOperation = 'destination-out'; if(gone > .01) inkCtx.drawImage(dissUp,0,0,640,360);
     inkCtx.globalCompositeOperation = 'source-in'; inkCtx.fillStyle = '#060608'; inkCtx.fillRect(0,0,640,360); ctx.globalAlpha = ink*.96; ctx.drawImage(inkC,0,0,W,H); ctx.globalAlpha = 1; }
@@ -1898,7 +1935,7 @@ document.getElementById('go').onclick = async () => {
   hud.textContent = 'Starting…';
   try { await init(); } catch(e){ hud.textContent = 'Error: ' + e.message; console.error(e); }
 };
-window.fx = {c3d, trackPrayer, initCrow3D, crowShot(list){ initCrow3D(); for(const q of list) c3Put(q.lo ? c3d.crow : c3d.crowHi, q.p, q.f, q.r||0, q.s, q.ph, 1); c3d.solidN = c3d.crow.n; c3Render(); return c3d.cv.toDataURL(); }, c3Feather, crowBuildAll(){ while(!crowReady) buildCrowChunk(1000); }, crowSheet(frames, views, cell){ const c = mk(frames.length*cell, views.length*cell), x = c.getContext('2d'); x.fillStyle='#4b5d73'; x.fillRect(0,0,c.width,c.height); frames.forEach((f,i)=>views.forEach((v,j)=>x.drawImage(crowAtlas, f*CROW.CELL, v*CROW.CELL, CROW.CELL, CROW.CELL, i*cell, j*cell, cell, cell))); return c.toDataURL('image/png'); }, segStats(){ return {ready:!!segmenter, test:!!(segmenter&&segmenter.test), masks:maskCount, plateTicks}; }, loadKeyBlob(b,m){ if(m!==undefined) keyMode = m; return setKeyClip(b,false); }, resetPlate(){ plateCtx.clearRect(0,0,640,360); tinyCtx.clearRect(0,0,64,36); plateTicks=0; }, testPerson(cx,cy,rx,ry){ segmenter = {test:true}; maskCtx.clearRect(0,0,SW,SH); maskCtx.fillStyle='#000'; maskCtx.beginPath(); maskCtx.ellipse(cx/4,cy/4,rx/4,ry/4,0,0,7); maskCtx.fill(); personPts=[]; for(let i=0;i<800;i++){ const a=Math.random()*6.28, r=Math.sqrt(Math.random()); personPts.push([cx+Math.cos(a)*rx*r, cy+Math.sin(a)*ry*r]); } personCenter=[cx,cy]; for(let y=0;y<LH;y++) for(let x=0;x<LW;x++){ const px=(x+.5)*8, py=(y+.5)*8, inside=((px-cx)/rx)**2+((py-cy)/ry)**2<=1; personLow[y*LW+x]=inside?1:0; personDil[y*LW+x]=inside?1:0; } }, jutsuAge(){ return jutsus[0] ? (performance.now()-jutsus[0].t0)/1000 : -1; }, holdHand(x,y,size){ setInterval(()=>{ lastHand = {x,y,size,t:performance.now()}; },30); }, startJutsu, startTeleport, TPS, COMBOS, jutsus, spawn, testBlast(){ charge = {t:2.5,size0:100,lost:0,x:W/2,y:H/2}; fireBlast(); }};
+window.fx = {c3d, buildPatch, RELIT, trackPrayer, initCrow3D, crowShot(list){ initCrow3D(); for(const q of list) c3Put(q.lo ? c3d.crow : c3d.crowHi, q.p, q.f, q.r||0, q.s, q.ph, 1); c3d.solidN = c3d.crow.n; c3Render(); return c3d.cv.toDataURL(); }, c3Feather, crowBuildAll(){ while(!crowReady) buildCrowChunk(1000); }, crowSheet(frames, views, cell){ const c = mk(frames.length*cell, views.length*cell), x = c.getContext('2d'); x.fillStyle='#4b5d73'; x.fillRect(0,0,c.width,c.height); frames.forEach((f,i)=>views.forEach((v,j)=>x.drawImage(crowAtlas, f*CROW.CELL, v*CROW.CELL, CROW.CELL, CROW.CELL, i*cell, j*cell, cell, cell))); return c.toDataURL('image/png'); }, segStats(){ return {ready:!!segmenter, test:!!(segmenter&&segmenter.test), masks:maskCount, plateTicks}; }, loadKeyBlob(b,m){ if(m!==undefined) keyMode = m; return setKeyClip(b,false); }, resetPlate(){ plateCtx.clearRect(0,0,640,360); tinyCtx.clearRect(0,0,64,36); plateTicks=0; }, testPerson(cx,cy,rx,ry){ segmenter = {test:true}; maskCtx.clearRect(0,0,SW,SH); maskCtx.fillStyle='#000'; maskCtx.beginPath(); maskCtx.ellipse(cx/4,cy/4,rx/4,ry/4,0,0,7); maskCtx.fill(); personPts=[]; for(let i=0;i<800;i++){ const a=Math.random()*6.28, r=Math.sqrt(Math.random()); personPts.push([cx+Math.cos(a)*rx*r, cy+Math.sin(a)*ry*r]); } personCenter=[cx,cy]; for(let y=0;y<LH;y++) for(let x=0;x<LW;x++){ const px=(x+.5)*8, py=(y+.5)*8, inside=((px-cx)/rx)**2+((py-cy)/ry)**2<=1; personLow[y*LW+x]=inside?1:0; personDil[y*LW+x]=inside?1:0; } }, jutsuAge(){ return jutsus[0] ? (performance.now()-jutsus[0].t0)/1000 : -1; }, holdHand(x,y,size){ setInterval(()=>{ lastHand = {x,y,size,t:performance.now()}; },30); }, startJutsu, startTeleport, TPS, COMBOS, jutsus, spawn, testBlast(){ charge = {t:2.5,size0:100,lost:0,x:W/2,y:H/2}; fireBlast(); }};
 </script>
 </body>
 </html>
