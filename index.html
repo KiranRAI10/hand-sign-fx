@@ -33,9 +33,10 @@
   <canvas id="fx3d" width="1280" height="720" style="pointer-events:none"></canvas>
   <div id="hud">Loading…</div>
   <div id="fatal"><div class="box" id="fatalbox"></div></div>
+  <div id="scannote" style="display:none;position:absolute;left:50%;top:38%;transform:translate(-50%,-50%);z-index:5;padding:14px 22px;border-radius:12px;background:rgba(8,10,16,.82);color:#fff;font:600 22px system-ui,sans-serif;text-align:center;pointer-events:none"></div>
   <div id="seq"><em>sign a combo…</em></div>
   <div id="tools">
-    <span id="ver">v10</span> <span id="keystate"></span>
+    <span id="ver">v11</span> <span id="keystate"></span>
     <select id="fxsel" title="Try an effect without the hand sign (press T)"></select><button id="fxgo" title="Play it (T)">▶ T</button>
     <label class="btn" title="Optional: play your own green-screen crow clip during the Itachi technique. Use only clips you are licensed to use (e.g. CC0).">🐦 Crow clip
       <input id="keyfile" type="file" accept="video/*" hidden></label>
@@ -44,6 +45,7 @@
       <option value="2">Dark on white</option><option value="3">Bright on black</option></select>
     <label class="btn" title="Optional: use your own crow-call recording (WAV/MP3/OGG). Only use recordings you are licensed to use (e.g. CC0).">🔉 Crow sound
       <input id="cawfile" type="file" accept="audio/*" hidden></label>
+    <button id="scan">📷 Scan room</button>
     <button id="keyclear" title="Remove clip">✕</button>
     <button id="mute" title="Mute (M)">🔊</button>
   </div>
@@ -62,7 +64,7 @@
   </div>
 </div>
 <div id="start">
-  <h1>Hand Sign FX <small style="font-size:14px;opacity:.6">version 10</small></h1>
+  <h1>Hand Sign FX <small style="font-size:14px;opacity:.6">version 11</small></h1>
   <div>Show a hand sign to the camera. Video never leaves your device.</div>
   <button id="go">Start camera</button>
 </div>
@@ -283,7 +285,7 @@ let segmenter = null, plateTicks = 0, personPts = [], personCenter = null;
 // The segmenter lives in a hidden iframe (segment.html): a separate page = separate WebAssembly/GL state, so it cannot disturb the hand model.
 let segFrame = null, segBusy = false, segBusyAt = 0, maskCount = 0;
 function initSegmenter(){
-  segFrame = document.createElement('iframe'); segFrame.src = './segment.html?v=10';
+  segFrame = document.createElement('iframe'); segFrame.src = './segment.html?v=11';
   segFrame.style.cssText = 'position:absolute;left:-10px;top:-10px;width:1px;height:1px;opacity:0;pointer-events:none;border:0';
   document.body.appendChild(segFrame);
   addEventListener('message', ev => {
@@ -301,8 +303,9 @@ function segmentTick(now){
   if(segmenter.test){ sentCtx.drawImage(video, 0, 0, 640, 360); learnBackground(); return; }
   if(segBusy && now - segBusyAt < 2500) return;                      // one request at a time
   sentCtx.drawImage(video, 0, 0, 640, 360); segInCtx.drawImage(sentC, 0, 0, SW, SH);   // remember this exact frame: the mask that comes back belongs to it
+  roomAcc.full = !!roomAcc.still && !jutsus.length; if(roomAcc.full) roomTmp.drawImage(video,0,0,W,H);            // the very frame that is being checked for people
   if(jutsus.some(x => x.warp)) kamFull.drawImage(video, 0, 0, W, H), kam.sent = true;
-  segBusy = true; segBusyAt = now;
+  segHands = result && result.landmarks ? result.landmarks.map(l => l.map(q => [q.x*SW,q.y*SH])) : []; segBusy = true; segBusyAt = now;
   createImageBitmap(segIn).then(bm => segFrame.contentWindow.postMessage({type:'frame', bitmap:bm, ts:now, face:jutsus.some(x => x.type === 'crows' || x.warp)}, location.origin, [bm]))
                           .catch(() => { segBusy = false; });
 }
@@ -314,7 +317,16 @@ function growMask(src, out, r){                                             // s
   for(let y=0;y<LH;y++) for(let x=0;x<LW;x++){ let m = 0; for(let q=Math.max(0,y-r);q<=Math.min(LH-1,y+r);q++) m = Math.max(m, growTmp[q*LW+x]); out[y*LW+x] = m; }
 }
 
+let segHands = []; const handC = mk(SW,SH), handCtx = handC.getContext('2d',{willReadFrequently:true});
+function addHands(u8){                                                                                   // draw the tracked hands into the body mask, so raised fingers are never cut off
+  if(!segHands.length) return; const g = handCtx; g.clearRect(0,0,SW,SH); g.lineCap = g.lineJoin = 'round'; g.strokeStyle = g.fillStyle = '#fff';
+  for(const l of segHands){ const s = Math.max(Math.hypot(l[5][0]-l[17][0],l[5][1]-l[17][1]), Math.hypot(l[0][0]-l[9][0],l[0][1]-l[9][1])*.75); g.lineWidth = Math.max(2,s*.2);
+    for(const f of [[1,2,3,4],[5,6,7,8],[9,10,11,12],[13,14,15,16],[17,18,19,20]]){ g.beginPath(); f.forEach((k,i) => i ? g.lineTo(...l[k]) : g.moveTo(...l[k])); g.stroke(); }
+    g.beginPath(); [0,1,2,5,9,13,17].forEach((k,i) => i ? g.lineTo(...l[k]) : g.moveTo(...l[k])); g.closePath(); g.fill(); g.stroke(); }
+  const d = g.getImageData(0,0,SW,SH).data; for(let i=0;i<u8.length;i++) if(d[i*4+3] > u8[i]) u8[i] = d[i*4+3];
+}
 function onMask(u8){
+  addHands(u8);
   const d = maskImg.data;
   let n = 0, sx = 0, sy = 0; personPts = [];
   if(kam.sent){ kamPair.drawImage(kamFullC,0,0); kam.paired = true; kam.sent = false; }            // Kamui: keep the full-size frame this mask belongs to
@@ -331,7 +343,7 @@ function onMask(u8){
   //                                         // grow the outline so no halo of the real person is left
   maskCtx.putImageData(maskImg, 0, 0);
   personCenter = n > 80 ? [sx/n*(W/SW), sy/n*(H/SH)] : null;
-  learnBackground();
+  learnBackground(); roomWatch(!!(result && result.landmarks && result.landmarks.length)); smartFill();
 }
 
 function learnBackground(){
@@ -375,6 +387,8 @@ function fitWall(near){                                                         
     for(const i of pool){ basis(i); for(let c=0;c<3;c++) r[c] = shLog[c][i]-at(c); const m = (r[0]+r[1]+r[2])/3; if(Math.abs(m) > tol || Math.max(r[0],r[1],r[2])-Math.min(r[0],r[1],r[2]) > .22) continue;
       const w = (m < -.04 ? .15 : 1)*(1-(m/tol)*(m/tol)); used++; for(let q=0;q<6;q++){ for(let k=0;k<6;k++) A[q][k] += w*b[q]*b[k]; for(let c=0;c<3;c++) y[q][c] += w*b[q]*shLog[c][i]; } }
     if(used < 100) return false; for(let q=1;q<6;q++) A[q][q] += used*(q > 2 ? .012 : .003); const z = solve6(A,y); F = [0,1,2].map(c => z.map(v => v[c])); }
+  let off = 0; for(const i of pool){ basis(i); const a = R[i]-at(0), g = G[i]-at(1), c = B[i]-at(2), m = -(a+g+c)/3, sp = Math.max(a,g,c)-Math.min(a,g,c); if(m < 1.2 && sp > .3) off++; }
+  if(off > pool.length*.12) return false;                                                                  // a second wall colour, window, big poster ...: "darker" does not mean "shadow" here, so leave it alone
   for(let i=0;i<N;i++){ basis(i); for(let c=0;c<3;c++) shFit[c][i] = at(c); }
   return true;
 }
@@ -414,8 +428,10 @@ function buildShade(){                                                          
   shadeCtx.putImageData(shadeImg,0,0);
 }
 const relNear = new Float32Array(LW*LH), rId = new Int32Array(LW*LH), rNb = new Int32Array(LW*LH*4), rW = new Float32Array(LW*LH*4), rN = new Uint8Array(LW*LH), rRhs = new Float32Array(LW*LH);
+const fillMade = new Uint8Array(LW*LH);                                                                // cells whose picture was made up, not seen
+const sameHue = (p,a,b) => { const r = (p[a]+8)/(p[b]+8), g = (p[a+1]+8)/(p[b+1]+8), l = (p[a+2]+8)/(p[b+2]+8), m = (r+g+l)/3; return m > .6 && m < 1.65 && Math.max(r,g,l)-Math.min(r,g,l) < .09*m; };   // only brighter or darker: a copied bit of shadow, not a real edge
 function relight(){
-  const N = LW*LH, live = lowOf(sentC), plate = lowOf(tinyC, plateC), first = !RELIT.ready; RELIT.ready = true; if(first){ shKeep.fill(0); shRuns = 0; }
+  const N = LW*LH, live = lowOf(sentC), plate = lowOf(tinyC, fillC, plateC), first = !RELIT.ready;  RELIT.ready = true; if(first){ shKeep.fill(0); shRuns = 0; }
   for(let i=0;i<N;i++) relIn[i] = personDil[i] > .12 ? 1 : 0;
   growMask(relIn, relR, RELIT.reach); growMask(relIn, relSoft, RELIT.reach-5); growMask(relIn, relNear, 2);
   const shade = findShadow(live, plate, relSoft); if(shade) for(let i=0;i<N;i++) if(shMark[i]) relR[i] = 1;
@@ -425,15 +441,16 @@ function relight(){
   for(let q=0;q<n;q++){ const i = rId[q], x = i%LW, mi = shade && shMark[i]; let k4 = q*4, m = 0, top = 0;
     for(let z=0;z<4;z++){ const k = z === 0 ? (x > 0 ? i-1 : -1) : z === 1 ? (x < LW-1 ? i+1 : -1) : z === 2 ? i-LW : i+LW; if(k < 0 || k >= N) continue;
       const mk_ = shade && shMark[k]; if(mi !== mk_ && (shCls[mi ? k : i] === 2 || (shCls[mi ? k : i] === 1 && !relR[k]))) continue;                 // repainted shadow takes its colour from lit wall only, never from an object or its dark rim
-      const df = Math.max(Math.abs(plate[i*4]-plate[k*4]), Math.abs(plate[i*4+1]-plate[k*4+1]), Math.abs(plate[i*4+2]-plate[k*4+2])), w = mi || mk_ ? 0 : sstep((df-RELIT.edge)/RELIT.edge);     // the edge of a shadow is not an edge of the room
+      const df = Math.max(Math.abs(plate[i*4]-plate[k*4]), Math.abs(plate[i*4+1]-plate[k*4+1]), Math.abs(plate[i*4+2]-plate[k*4+2])), w = mi || mk_ || ((fillMade[i] || fillMade[k]) && sameHue(plate,i*4,k*4)) ? 0 : sstep((df-RELIT.edge)/RELIT.edge);     // the edge of a shadow is not an edge of the room
       rNb[k4+m] = k; rW[k4+m] = w; m++; if(w > top) top = w; }
     rN[q] = m; relE[i] = top; }
   growMask(relE, relE2, 2);                                                                              // cells near a real edge keep the detailed picture; plain wall uses the smooth solution, which cannot show hairline seams
+  const hold = shFitted ? 0 : .015;                                                                        // several colours: stay near the colours that were seen, so one wall never glows onto the next
   for(let c=0;c<3;c++){ const U = relS[c];
     let mean = 0, mn = 0; if(first){ for(let i=0;i<N;i++) if(!relR[i]){ mean += live[i*4+c]; mn++; } mean /= mn||1; }
-    for(let i=0;i<N;i++) if(!relR[i]) U[i] = live[i*4+c]; else if(first) U[i] = shade ? Math.max(0,Math.min(255,Math.exp(shFit[c][i])-6)) : mean;
-    for(let q=0;q<n;q++){ const i = rId[q], k4 = q*4; let r = 0; for(let k=0;k<rN[q];k++) if(rW[k4+k] > 0) r += rW[k4+k]*(plate[i*4+c]-plate[rNb[k4+k]*4+c]); rRhs[q] = r; }
-    for(let it=first ? 160 : 24; it>0; it--) for(let q=0;q<n;q++){ const m = rN[q]; if(!m) continue; const i = rId[q], k4 = q*4; let v = rRhs[q]; for(let k=0;k<m;k++) v += U[rNb[k4+k]]; U[i] += 1.9*(v/m-U[i]); } }   // red-black over-relaxation; later frames start from the previous answer
+    for(let i=0;i<N;i++) if(!relR[i]) U[i] = live[i*4+c]; else if(first) U[i] = shade ? Math.max(0,Math.min(255,Math.exp(shFit[c][i])-6)) : fillDone ? plate[i*4+c] : mean;
+    for(let q=0;q<n;q++){ const i = rId[q], k4 = q*4; let r = 0; for(let k=0;k<rN[q];k++) if(rW[k4+k] > 0) r += rW[k4+k]*(plate[i*4+c]-plate[rNb[k4+k]*4+c]); rRhs[q] = r+hold*plate[i*4+c]; }
+    for(let it=first ? 160 : 24; it>0; it--) for(let q=0;q<n;q++){ const m = rN[q]; if(!m) continue; const i = rId[q], k4 = q*4; let v = rRhs[q]; for(let k=0;k<m;k++) v += U[rNb[k4+k]]; U[i] += 1.9*(v/(m+hold)-U[i]); } }   // red-black over-relaxation; later frames start from the previous answer
   for(let i=0;i<N;i++){ const a = i*4, mk_ = shade && shMark[i];
     for(let c=0;c<3;c++){ const d = Math.max(0,Math.min(255,relS[c][i]))-plate[a+c]; addImg.data[a+c] = d > 0 ? d : 0; subImg.data[a+c] = d < 0 ? -d : 0; flatImg.data[a+c] = relS[c][i]; }
     flatImg.data[a+3] = mk_ ? 255 : relR[i] ? 255*(1-Math.min(1,relE2[i]*1.5)) : 0;
@@ -443,11 +460,110 @@ function relight(){
 }
 const patchC = mk(W,H), patchCtx = patchC.getContext('2d'), haloUp = mk(320,180), haloUpCtx = haloUp.getContext('2d');
 function buildPatch(){                                                                                   // learned background + relighting, once per new mask
-  const g = patchCtx; g.globalCompositeOperation = 'source-over'; g.fillStyle = '#0b0d12'; g.fillRect(0,0,W,H); g.drawImage(tinyC,0,0,W,H); g.drawImage(plateC,0,0,W,H);
-  let ok = false; try { ok = relight(); } catch(e){ console.warn('relighting failed', e); }
+  if(room.ok){ let fits = false; const first = !RELIT.ready; try { fits = roomPatch(first); } catch(e){ console.warn('room picture failed', e); }
+    if(fits){ patchCtx.globalCompositeOperation = 'source-over'; patchCtx.drawImage(roomFitC,0,0); for(const c of [haloCtx,haloUpCtx]){ c.fillStyle = '#000'; c.fillRect(0,0,320,180); } RELIT.ready = true; RELIT.mask = maskCount; RELIT.at = frameNow; return; }
+    roomForget(); roomSay('The camera has moved, so the saved room no longer fits. Press R to scan it again.', 6000); }
+  const g = patchCtx; g.globalCompositeOperation = 'source-over'; g.fillStyle = '#0b0d12'; g.fillRect(0,0,W,H); let ok = false; try { ok = relight(); } catch(e){ console.warn('relighting failed', e); }
+  g.drawImage(tinyC,0,0,W,H); g.drawImage(fillC,0,0,W,H); g.drawImage(plateC,0,0,W,H);
   if(ok){ g.globalCompositeOperation = 'lighter'; g.drawImage(addC,0,0,W,H); g.globalCompositeOperation = 'difference'; g.drawImage(subC,0,0,W,H); g.globalCompositeOperation = 'source-over'; g.drawImage(flatC,0,0,W,H); }
   haloUpCtx.clearRect(0,0,320,180); if(ok){ haloUpCtx.filter = 'blur(7px)'; haloUpCtx.drawImage(haloC,0,0,320,180); haloUpCtx.filter = 'blur(1.2px)'; haloUpCtx.drawImage(shadeC,0,0); haloUpCtx.filter = 'none'; }
   RELIT.mask = maskCount; RELIT.at = frameNow;
+}
+
+// ---------- any background ----------
+// 1) The real room. When nobody is in view, a sharp picture of the empty room is kept. While you are hidden it is matched to the live exposure and shown, so any background works
+//    and your shadow goes with you. It stays in this browser (localStorage) and is dropped when the camera no longer points at the same scene.
+const emptyC = mk(W,H), emptyCtx = emptyC.getContext('2d',{willReadFrequently:true}), roomSmall = mk(320,180), roomAcc = {n:0, sum:null, prev:null, still:0};
+const room = {ok:false, bad:0, dx:0, dy:0, curve:null, px:null, low:null, manual:0, msg:''};
+const roomBtn = document.getElementById('scan'), roomNote = document.getElementById('scannote');
+function roomState(){ roomBtn.textContent = room.manual ? '✕ Cancel' : room.ok ? '📷 Room ✓' : '📷 Scan room'; roomBtn.title = 'Take a picture of the empty room, so hiding you works on any background (R). It never leaves this computer.'; }
+function roomSay(t, ms = 0){ clearTimeout(roomSay.t); roomNote.textContent = t; roomNote.style.display = t ? 'block' : 'none'; if(ms) roomSay.t = setTimeout(() => roomSay(''), ms); }
+function roomUse(save){
+  room.px = emptyCtx.getImageData(0,0,W,H).data; room.low = lowOf(emptyC).slice(); room.ok = true; room.bad = 0; room.curve = null; room.dx = room.dy = 0; roomState();
+  if(save) try { localStorage.setItem('room', emptyC.toDataURL('image/jpeg',.92)); } catch(e){ console.warn('room picture not saved for next time', e.message); }
+}
+function roomForget(){ room.ok = false; room.px = null; try { localStorage.removeItem('room'); } catch(e){} roomState(); }
+function roomLoad(){ let u = null; try { u = localStorage.getItem('room'); } catch(e){} if(!u) return; const im = new Image(); im.onload = () => { if(!room.ok){ emptyCtx.drawImage(im,0,0,W,H); roomUse(false); } }; im.src = u; }
+function roomScan(){ if(room.manual){ room.manual = 0; roomSay(''); } else { room.manual = performance.now(); roomAcc.n = roomAcc.still = roomAcc.wait = 0; roomSay('Step completely out of view'); } roomState(); }
+function roomWatch(handsSeen){                                                                            // after every mask: is the room empty and still? then photograph it
+  if(jutsus.length){ roomAcc.n = roomAcc.still = roomAcc.wait = 0; return; }
+  let some = 0; for(let i=0;i<LW*LH;i++) if(personLow[i] > .5) some++; room.some = some;
+  const now = performance.now(), A = roomAcc, empty = !handsSeen && some < LW*LH*(room.manual ? .012 : .002), px = lowOf(sentC); let mv = 0;
+  if(A.prev) for(let i=0;i<LW*LH;i+=3) if(Math.abs(px[i*4+1]-A.prev[i*4+1]) > 12) mv++; const still = A.prev && mv < LW*LH/3*.01; A.prev = px.slice(); room.mv = mv;
+  if(!empty || !still){ A.still = 0; A.n = 0; A.wait = 0; if(room.manual && now-room.manual > 40000){ room.manual = 0; roomState(); roomSay('I could still see someone, or something kept moving. Try again.', 5000); } else if(room.manual) roomSay(empty ? 'Hold on, something is still moving' : 'Step completely out of view'); return; }
+  if(!A.still) A.still = now; if(now-A.still < (room.manual ? 1000 : 1500)) return;                          // let the exposure settle first
+  if(!room.manual && A.done && now-A.done < 60000 && room.ok) return;
+  if(room.manual) roomSay('Hold still, taking the picture…');
+  if(!A.full) return; if(A.wait){ if(++A.wait > 3) roomKeep(A, now); return; }                                 // collected: keep it only if the next frames are empty too, so nobody walking in is caught
+  const d = roomTmp.getImageData(0,0,W,H).data; if(!A.n || !A.sum){ A.sum = new Float32Array(W*H*3); A.n = 0; }
+  for(let i=0,k=0;i<d.length;i+=4){ A.sum[k++] += d[i]; A.sum[k++] += d[i+1]; A.sum[k++] += d[i+2]; } if(!A.n) A.from = now; if(++A.n < 8 && !(A.n >= 3 && now-A.from > 1000)) return; A.wait = 1;                                              // averaged, so it has no camera noise
+}
+function roomKeep(A, now){
+  const o = emptyCtx.createImageData(W,H); for(let i=0,k=0;i<o.data.length;i+=4){ o.data[i] = A.sum[k++]/A.n+.5; o.data[i+1] = A.sum[k++]/A.n+.5; o.data[i+2] = A.sum[k++]/A.n+.5; o.data[i+3] = 255; }
+  emptyCtx.putImageData(o,0,0); A.sum = null; A.n = A.wait = 0; A.done = now; roomUse(true); if(room.manual) roomSay('Room saved ✓ You can come back', 4000); room.manual = 0; roomState();
+}
+const roomTmpC = mk(W,H), roomTmp = roomTmpC.getContext('2d',{willReadFrequently:true}), roomFitC = mk(W,H), roomFit = roomFitC.getContext('2d');
+function greyOf(c){ halfCtx.clearRect(0,0,320,180); halfCtx.drawImage(c,0,0,320,180); const d = halfCtx.getImageData(0,0,320,180).data, g = new Float32Array(320*180); for(let i=0;i<g.length;i++) g[i] = Math.log(d[i*4]+d[i*4+1]+d[i*4+2]+20); return g; }
+function roomAlign(near){                                                                                // the camera may have been nudged since: find the small shift that lines up the edges
+  const a = greyOf(emptyC), b = greyOf(sentC), pts = []; for(let y=14;y<166;y+=2) for(let x=14;x<306;x+=2){ if(near[(y>>1)*LW+(x>>1)]) continue; const i = y*320+x, gx = b[i+1]-b[i-1], gy = b[i+320]-b[i-320]; if(gx*gx+gy*gy > .012) pts.push(i,gx,gy); }
+  if(pts.length < 120) return [0,0];
+  const cost = (dx,dy) => { let s = 0; for(let q=0;q<pts.length;q+=3){ const i = pts[q]-dx-dy*320; s += Math.min(.3,Math.abs(a[i+1]-a[i-1]-pts[q+1])+Math.abs(a[i+320]-a[i-320]-pts[q+2])); } return s; };
+  let bx = 0, by = 0, bc = cost(0,0)*.97; for(let y=-10;y<=10;y++) for(let x=-10;x<=10;x++){ const c = cost(x,y); if(c < bc){ bc = c; bx = x; by = y; } }
+  const c0 = cost(bx,by), sub = (l,r) => Math.max(-.5,Math.min(.5,(l-r)/(2*(l+r-2*c0)||1))); return bx || by ? [bx+sub(cost(bx-1,by),cost(bx+1,by)), by+sub(cost(bx,by-1),cost(bx,by+1))] : [0,0];
+}
+function roomPatch(first){                                                                               // the empty room in the light of this moment, into roomFitC; false = it no longer fits
+  const N = LW*LH, live = lowOf(sentC); for(let i=0;i<N;i++) relIn[i] = personDil[i] > .12 ? 1 : 0; growMask(relIn, relSoft, 8);
+  if(first){ const [x,y] = roomAlign(relSoft); room.dx = x*4; room.dy = y*4; roomTmp.drawImage(emptyC,0,0); roomTmp.drawImage(emptyC,room.dx,room.dy); room.low = lowOf(roomTmpC).slice(); room.px = roomTmp.getImageData(0,0,W,H).data; room.curve = null; }
+  const cv = [], P = []; for(let i=0;i<N;i++) if(!relSoft[i]) P.push(i); if(P.length < 200) return !!room.curve || (roomFit.drawImage(roomTmpC,0,0), true);
+  let bad = 0; const res = new Float32Array(P.length);
+  for(let c=0;c<3;c++){ let a = 0, b = 1; const X = P.map(i => Math.log(room.low[i*4+c]+8)), Y = P.map(i => Math.log(live[i*4+c]+8)), mid = Y.map((v,q) => v-X[q]).sort((p,q) => p-q)[P.length>>1]; a = mid;
+    for(let it=0;it<6;it++){ let w = 0, sx = 0, sy = 0, xx = 0, xy = 0; for(let q=0;q<X.length;q++){ const r = Y[q]-a-b*X[q], k = Math.abs(r) > .25 ? 0 : 1/(1+(r/.05)*(r/.05)); w += k; sx += k*X[q]; sy += k*Y[q]; xx += k*X[q]*X[q]; xy += k*X[q]*Y[q]; }
+      if(w < 20) break; const mx = sx/w, my = sy/w, vx = xx/w-mx*mx, s = (xy/w-mx*my+.02)/(vx+.02); b = Math.max(.7,Math.min(1.4,s)); a = my-b*mx; }                     // brightness and contrast, ignoring shadow and moved things
+    cv.push(a,b); for(let q=0;q<X.length;q++) res[q] = Math.max(res[q],Math.abs(Y[q]-a-b*X[q])); }
+  for(const r of res) if(r > .35) bad++; if(first && bad > P.length*.3) return false;
+  const old = room.curve, k = old ? .35 : 1, nw = cv.map((v,i) => old ? old[i]+(v-old[i])*k : v), at = (q,c,v) => Math.exp(q[c*2]+q[c*2+1]*Math.log(v+8))-8;
+  if(old && [0,1,2].every(c => [40,130,230].every(v => Math.abs(at(nw,c,v)-at(room.drawn,c,v)) < 1.2))){ room.curve = nw; return true; }   // light unchanged: nothing to redraw
+  room.curve = nw; room.drawn = nw; const L = [0,1,2].map(c => Uint8ClampedArray.from({length:256},(_,v) => at(nw,c,v))), o = room.img || (room.img = roomFit.createImageData(W,H)), d = o.data, s = room.px;
+  for(let i=0;i<d.length;i+=4){ d[i] = L[0][s[i]]; d[i+1] = L[1][s[i+1]]; d[i+2] = L[2][s[i+2]]; d[i+3] = 255; } roomFit.putImageData(o,0,0); return true;
+}
+// 2) No picture of the room yet: the part behind you is worked out from what is around it. Small pieces of the visible background are copied inwards, strongest lines first
+//    (exemplar-based inpainting, Criminisi et al. 2004, own implementation), so wall edges, shelves and patterns carry on behind you. Runs in a worker, never during an effect.
+const fillC = mk(640,360), fillCtx = fillC.getContext('2d'); let fillWork = null, fillDone = 0, fillBusy = false, fillAt = 0, fillHole = -1;
+function inpaintWorker(){ onmessage = ev => {
+  const src = new Uint8ClampedArray(ev.data), w = 160, h = 90, N = w*h, C = new Float32Array(N*3), known = new Uint8Array(N), conf = new Float32Array(N), from = new Int32Array(N).fill(-1), R = 4;
+  for(let y=0;y<h;y++) for(let x=0;x<w;x++){ let a = 0, r = 0, g = 0, b = 0, lo = 255; for(let v=0;v<4;v++) for(let u=0;u<4;u++){ const k = ((y*4+v)*640+x*4+u)*4; r += src[k]; g += src[k+1]; b += src[k+2]; lo = Math.min(lo,src[k+3]); } const i = y*w+x; if(lo >= 215){ known[i] = 1; conf[i] = 1; from[i] = i; } C[i*3] = r/16; C[i*3+1] = g/16; C[i*3+2] = b/16; }
+  const good = []; for(let y=R;y<h-R;y++) for(let x=R;x<w-R;x++){ let ok = 1; for(let v=-R;v<=R && ok;v++) for(let u=-R;u<=R;u++) if(!known[(y+v)*w+x+u]){ ok = 0; break; } if(ok) good.push(y*w+x); }
+  let left = 0; for(let i=0;i<N;i++) if(!known[i]) left++; if(!left || good.length < 60){ postMessage(null); return; }
+  const lum = i => C[i*3]*.3+C[i*3+1]*.59+C[i*3+2]*.11, pri = new Float32Array(N).fill(-1);
+  const rate = i => { const x = i%w, y = (i/w)|0; let edge = 0, c = 0, n = 0, nx = 0, ny = 0, best = 0, bx = 0, by = 0;
+    for(const [u,v] of [[1,0],[-1,0],[0,1],[0,-1]]){ const X = x+u, Y = y+v; if(X < 0 || Y < 0 || X >= w || Y >= h) continue; if(known[Y*w+X]){ edge = 1; nx += u; ny += v; } } if(!edge) return -1;
+    for(let v=-R;v<=R;v++) for(let u=-R;u<=R;u++){ const X = x+u, Y = y+v; if(X < 1 || Y < 1 || X >= w-1 || Y >= h-1) continue; n++; const k = Y*w+X; if(!known[k]) continue; c += conf[k];
+      if(known[k-1] && known[k+1] && known[k-w] && known[k+w]){ const gx = lum(k+1)-lum(k-1), gy = lum(k+w)-lum(k-w), m = gx*gx+gy*gy; if(m > best){ best = m; bx = gx; by = gy; } } }
+    const l = Math.hypot(nx,ny)||1; return c/(n||1)*(.06+Math.abs(-by*nx+bx*ny)/l/60); };
+  for(let i=0;i<N;i++) if(!known[i]) pri[i] = rate(i);
+  while(left > 0){ let p = -1, pv = -1; for(let i=0;i<N;i++) if(!known[i] && pri[i] > pv){ pv = pri[i]; p = i; } if(p < 0) break;
+    const px = p%w, py = (p/w)|0, off = [], need = []; let cs = 0; for(let v=-R;v<=R;v++) for(let u=-R;u<=R;u++){ const X = px+u, Y = py+v; if(X < 0 || Y < 0 || X >= w || Y >= h) continue; const k = Y*w+X; if(known[k]){ off.push([v*w+u,k,(u*u+v*v < 6) ? 1.5 : 1]); cs += conf[k]; } else need.push([v*w+u,k]); }
+    let bi = good[0], bd = 1e18; for(const g of good){ const gx = g%w, gy = (g/w)|0; const ax = Math.abs(gx-px), ay = Math.abs(gy-py); let s = (Math.min(ax,ay,12)*5+Math.min(ax+ay,60)*.3)*off.length;       /* straight shifts keep wall edges and shelves straight */ if(s >= bd) continue;
+      for(const [o,k,q] of off){ const a = (g+o)*3, b = k*3, r = C[a]-C[b], e = C[a+1]-C[b+1], t = C[a+2]-C[b+2]; s += (r*r+e*e+t*t)*q; if(s >= bd) break; } if(s < bd){ bd = s; bi = g; } }
+    const cf = cs/((2*R+1)*(2*R+1)); for(const [o,k] of need){ known[k] = 1; left--; conf[k] = cf; from[k] = from[bi+o]; for(let c=0;c<3;c++) C[k*3+c] = C[(bi+o)*3+c]; }
+    for(let v=-R-2;v<=R+2;v++) for(let u=-R-2;u<=R+2;u++){ const X = px+u, Y = py+v; if(X >= 0 && Y >= 0 && X < w && Y < h && !known[Y*w+X]) pri[Y*w+X] = rate(Y*w+X); } }
+  const saw = i => from[i] === i, near4 = i => [i%w > 0 ? i-1 : -1, i%w < w-1 ? i+1 : -1, i-w, i+w].filter(k => k >= 0 && k < N);         // tidy up: a small piece that was only copied, floating in one even area, is a stray scrap of some object
+  for(let pass=0;pass<6;pass++){ const id = new Int32Array(N).fill(-1), list = []; let done = 0;
+    for(let q=0;q<N;q++){ if(id[q] >= 0) continue; const c = [q]; id[q] = list.length; for(let z=0;z<c.length;z++) for(const k of near4(c[z])) if(id[k] < 0 && Math.max(Math.abs(C[k*3]-C[c[z]*3]),Math.abs(C[k*3+1]-C[c[z]*3+1]),Math.abs(C[k*3+2]-C[c[z]*3+2])) < 12){ id[k] = id[q]; c.push(k); } list.push(c); }
+    for(const c of list){ if(c.length > 160 || c.some(saw)) continue; const ring = new Map(); let n = 0; for(const i of c) for(const k of near4(i)) if(id[k] !== id[i]){ n++; const r = ring.get(id[k]) || []; r.push(k); ring.set(id[k],r); }
+      let best = null; for(const [g,r] of ring) if(list[g].length > 400 && (!best || r.length > best.length)) best = r; if(!best || best.length < n*.6) continue; done++;
+      for(const i of c){ let b = best[0], bd = 1e9; for(const k of best){ const d = Math.abs(k%w-i%w)+Math.abs(((k/w)|0)-((i/w)|0)); if(d < bd){ bd = d; b = k; } } from[i] = from[b] === b ? -2-b : from[b]; for(let z=0;z<3;z++) C[i*3+z] = C[b*3+z]; } }
+    if(!done) break; }
+  for(let i=0;i<N;i++) if(from[i] < -1) from[i] = -2-from[i];
+  const out = new Uint8ClampedArray(640*360*4);                                                            // full detail: every small cell points at the place its picture comes from; neighbours are blended
+  for(let y=0;y<360;y++) for(let x=0;x<640;x++){ const o = (y*640+x)*4, fx = (x+.5)/4-.5, fy = (y+.5)/4-.5, x0 = Math.floor(fx), y0 = Math.floor(fy); let r = 0, g = 0, b = 0, t = 0;
+    for(let v=0;v<2;v++) for(let u=0;u<2;u++){ const X = Math.max(0,Math.min(w-1,x0+u)), Y = Math.max(0,Math.min(h-1,y0+v)), k = Y*w+X, f = from[k] < 0 ? k : from[k], sx = Math.max(0,Math.min(639,x+((f%w)-X)*4)), sy = Math.max(0,Math.min(359,y+(((f/w)|0)-Y)*4)), s = (sy*640+sx)*4, q = (u ? fx-x0 : 1-fx+x0)*(v ? fy-y0 : 1-fy+y0)*(src[s+3] > 200 ? 1 : .001); r += src[s]*q; g += src[s+1]*q; b += src[s+2]*q; t += q; }
+    out[o] = r/t; out[o+1] = g/t; out[o+2] = b/t; out[o+3] = 255; }
+  postMessage({pic:out.buffer, made:known.map((_,i) => from[i] === i ? 0 : 1)}); }; }
+function smartFill(){
+  if(fillBusy || room.ok || (jutsus.length && fillAt) || plateTicks < 4) return; const now = performance.now(); if(fillAt && now-fillAt < (plateTicks < 40 ? 1500 : 5000)) return;
+  if(!fillWork){ try { fillWork = new Worker(URL.createObjectURL(new Blob(['('+inpaintWorker+')()'],{type:'text/javascript'}))); fillWork.onmessage = e => { fillBusy = false; if(e.data) fillCtx.putImageData(new ImageData(new Uint8ClampedArray(e.data.pic),640,360),0,0), fillMade.set(e.data.made); fillDone++; }; fillWork.onerror = e => { console.warn('background fill failed', e.message); }; } catch(e){ fillBusy = true; return; } }
+  const d = plateCtx.getImageData(0,0,640,360).data; fillBusy = true; fillAt = now; fillWork.postMessage(d.buffer,[d.buffer]);
 }
 
 let dimNow = 1;                                                            // the camera picture is only dimmed while a glowing effect needs it
@@ -1365,7 +1481,7 @@ let bgC = null;
 function bgImage(){                                                                                        // the learned background without you in it
   if(!bgC) bgC = mk(W,H);
   const c = bgC.getContext('2d'); c.globalCompositeOperation = 'source-over'; c.fillStyle = '#0b0d12'; c.fillRect(0,0,W,H);
-  c.drawImage(tinyC,0,0,W,H); c.drawImage(plateC,0,0,W,H); c.fillStyle = `rgba(0,0,0,${1-dimNow})`; c.fillRect(0,0,W,H); return bgC;
+  if(room.ok) c.drawImage(emptyC,0,0); else { c.drawImage(tinyC,0,0,W,H); c.drawImage(fillC,0,0,W,H); c.drawImage(plateC,0,0,W,H); } c.fillStyle = `rgba(0,0,0,${1-dimNow})`; c.fillRect(0,0,W,H); return bgC;
 }
 
 const TPS = {
@@ -1437,7 +1553,7 @@ void main(){
     float z = r*P.y, r0 = sqrt(z*z+P.x); a = th+tb*.8+P.z*log(max(r0,rs)/rs);
     vec2 s0 = uC+vec2(cos(a),sin(a))*r0*ca+refr;
     vec2 over = max(max(-s0,s0-SZ),0.); float edge = 1.-smoothstep(20.,190.,max(over.x,over.y));   // where the camera cuts your body off, let it trail away
-    float m = texture(uMask,s0/SZ).a; m = smoothstep(.2,.8,m)*edge;
+    float m = texture(uMask,s0/SZ).a; m = smoothstep(.2,.8,m)*edge*(1.-smoothstep(.8,.98,(P.y-1.)/.9));                    // the very last of you fades, so no sliver is left hanging in the empty room
     vec3 p = texture(uCam,s0/SZ).rgb; float deep = clamp(1.-rs/max(r0,1.),0.,1.);
     p *= 1.-.55*deep*deep;                                                                // the deeper it is drawn in, the less light gets out
     c = mix(c,p,m); acc += c*c*w; wsum += w; body += m;
@@ -1535,6 +1651,7 @@ function startTeleport(id){
   if(id === 'kamui'){ initKamui(); if(kam.ok && plateTicks >= 3){ j.warp = true; j.dur = KAM.dur; kam.paired = false; banner = null; kamuiSfx(); return; } }
   banner = {text:T.jp, sub:T.name, color:T.color, t0:frameNow, dur:2400};
 }
+roomBtn.onclick = () => { roomBtn.blur(); roomScan(); }; addEventListener('keydown', e => { if((e.key === 'r' || e.key === 'R') && !e.ctrlKey && !e.metaKey && !e.altKey && document.activeElement?.tagName !== 'SELECT') roomScan(); }); roomState(); roomLoad();
 const fxSel = document.getElementById('fxsel');                                                            // try any effect without the hand sign
 function playEffect(id){
   if(id === 'kamehameha'){ const h = lastHand && frameNow-lastHand.t < 600 ? lastHand : {x:W/2,y:H*.55}; charge = {t:2, size0:100, lost:0, x:h.x, y:h.y}; fireBlast(); return; }
@@ -1752,7 +1869,7 @@ function frameInner(){
   if(video.readyState >= 2 && video.currentTime !== lastVideoTime){
     lastVideoTime = video.currentTime;
     result = recognizer.recognizeForVideo(video, now);
-    if(++segCount % 3 === 0 || jutsus.some(x => x.vanish)){ try { segmentTick(now); } catch(e){ console.warn('segmentation tick failed', e); } }
+    if(++segCount % 3 === 0 || room.manual || jutsus.some(x => x.vanish)){ try { segmentTick(now); } catch(e){ console.warn('segmentation tick failed', e); } }
   }
 
   ctx.clearRect(0,0,W,H);
@@ -1855,7 +1972,7 @@ document.getElementById('go').onclick = async () => {
   hud.textContent = 'Starting…';
   try { await init(); } catch(e){ hud.textContent = 'Error: ' + e.message; console.error(e); }
 };
-window.fx = {c3d, kam, KAM, buildPatch, RELIT, trackPrayer, initCrow3D, crowShot(list){ initCrow3D(); for(const q of list) c3Put(q.lo ? c3d.crow : c3d.crowHi, q.p, q.f, q.r||0, q.s, q.ph, 1); c3d.solidN = c3d.crow.n; c3Render(); return c3d.cv.toDataURL(); }, c3Feather, crowBuildAll(){ while(!crowReady) buildCrowChunk(1000); }, crowSheet(frames, views, cell){ const c = mk(frames.length*cell, views.length*cell), x = c.getContext('2d'); x.fillStyle='#4b5d73'; x.fillRect(0,0,c.width,c.height); frames.forEach((f,i)=>views.forEach((v,j)=>x.drawImage(crowAtlas, f*CROW.CELL, v*CROW.CELL, CROW.CELL, CROW.CELL, i*cell, j*cell, cell, cell))); return c.toDataURL('image/png'); }, segStats(){ return {ready:!!segmenter, test:!!(segmenter&&segmenter.test), masks:maskCount, plateTicks}; }, loadKeyBlob(b,m){ if(m!==undefined) keyMode = m; return setKeyClip(b,false); }, resetPlate(){ plateCtx.clearRect(0,0,640,360); tinyCtx.clearRect(0,0,64,36); plateTicks=0; }, testPerson(cx,cy,rx,ry){ segmenter = {test:true}; maskCtx.clearRect(0,0,SW,SH); maskCtx.fillStyle='#000'; maskCtx.beginPath(); maskCtx.ellipse(cx/4,cy/4,rx/4,ry/4,0,0,7); maskCtx.fill(); personPts=[]; for(let i=0;i<800;i++){ const a=Math.random()*6.28, r=Math.sqrt(Math.random()); personPts.push([cx+Math.cos(a)*rx*r, cy+Math.sin(a)*ry*r]); } personCenter=[cx,cy]; for(let y=0;y<LH;y++) for(let x=0;x<LW;x++){ const px=(x+.5)*8, py=(y+.5)*8, inside=((px-cx)/rx)**2+((py-cy)/ry)**2<=1; personLow[y*LW+x]=inside?1:0; personDil[y*LW+x]=inside?1:0; } }, jutsuAge(){ return jutsus[0] ? (performance.now()-jutsus[0].t0)/1000 : -1; }, holdHand(x,y,size){ setInterval(()=>{ lastHand = {x,y,size,t:performance.now()}; },30); }, startJutsu, startTeleport, playEffect, TPS, COMBOS, jutsus, spawn, testBlast(){ charge = {t:2.5,size0:100,lost:0,x:W/2,y:H/2}; fireBlast(); }};
+window.fx = {room, roomScan, bgStats(){ return {plainWall:shFitted, guessReady:fillDone, room:room.ok}; }, c3d, kam, KAM, buildPatch, RELIT, trackPrayer, initCrow3D, crowShot(list){ initCrow3D(); for(const q of list) c3Put(q.lo ? c3d.crow : c3d.crowHi, q.p, q.f, q.r||0, q.s, q.ph, 1); c3d.solidN = c3d.crow.n; c3Render(); return c3d.cv.toDataURL(); }, c3Feather, crowBuildAll(){ while(!crowReady) buildCrowChunk(1000); }, crowSheet(frames, views, cell){ const c = mk(frames.length*cell, views.length*cell), x = c.getContext('2d'); x.fillStyle='#4b5d73'; x.fillRect(0,0,c.width,c.height); frames.forEach((f,i)=>views.forEach((v,j)=>x.drawImage(crowAtlas, f*CROW.CELL, v*CROW.CELL, CROW.CELL, CROW.CELL, i*cell, j*cell, cell, cell))); return c.toDataURL('image/png'); }, segStats(){ return {ready:!!segmenter, test:!!(segmenter&&segmenter.test), masks:maskCount, plateTicks}; }, loadKeyBlob(b,m){ if(m!==undefined) keyMode = m; return setKeyClip(b,false); }, resetPlate(){ plateCtx.clearRect(0,0,640,360); tinyCtx.clearRect(0,0,64,36); plateTicks=0; }, testPerson(cx,cy,rx,ry){ segmenter = {test:true}; maskCtx.clearRect(0,0,SW,SH); maskCtx.fillStyle='#000'; maskCtx.beginPath(); maskCtx.ellipse(cx/4,cy/4,rx/4,ry/4,0,0,7); maskCtx.fill(); personPts=[]; for(let i=0;i<800;i++){ const a=Math.random()*6.28, r=Math.sqrt(Math.random()); personPts.push([cx+Math.cos(a)*rx*r, cy+Math.sin(a)*ry*r]); } personCenter=[cx,cy]; for(let y=0;y<LH;y++) for(let x=0;x<LW;x++){ const px=(x+.5)*8, py=(y+.5)*8, inside=((px-cx)/rx)**2+((py-cy)/ry)**2<=1; personLow[y*LW+x]=inside?1:0; personDil[y*LW+x]=inside?1:0; } }, jutsuAge(){ return jutsus[0] ? (performance.now()-jutsus[0].t0)/1000 : -1; }, holdHand(x,y,size){ setInterval(()=>{ lastHand = {x,y,size,t:performance.now()}; },30); }, startJutsu, startTeleport, playEffect, TPS, COMBOS, jutsus, spawn, testBlast(){ charge = {t:2.5,size0:100,lost:0,x:W/2,y:H/2}; fireBlast(); }};
 </script>
 </body>
 </html>
