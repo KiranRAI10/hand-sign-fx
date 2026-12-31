@@ -424,7 +424,7 @@ function relight(){
   relE.fill(0);
   for(let q=0;q<n;q++){ const i = rId[q], x = i%LW, mi = shade && shMark[i]; let k4 = q*4, m = 0, top = 0;
     for(let z=0;z<4;z++){ const k = z === 0 ? (x > 0 ? i-1 : -1) : z === 1 ? (x < LW-1 ? i+1 : -1) : z === 2 ? i-LW : i+LW; if(k < 0 || k >= N) continue;
-      const mk_ = shade && shMark[k]; if(mi !== mk_ && shCls[mi ? k : i] !== 0) continue;                 // repainted shadow takes its colour from lit wall only, never from an object or its dark rim
+      const mk_ = shade && shMark[k]; if(mi !== mk_ && (shCls[mi ? k : i] === 2 || (shCls[mi ? k : i] === 1 && !relR[k]))) continue;                 // repainted shadow takes its colour from lit wall only, never from an object or its dark rim
       const df = Math.max(Math.abs(plate[i*4]-plate[k*4]), Math.abs(plate[i*4+1]-plate[k*4+1]), Math.abs(plate[i*4+2]-plate[k*4+2])), w = mi || mk_ ? 0 : sstep((df-RELIT.edge)/RELIT.edge);     // the edge of a shadow is not an edge of the room
       rNb[k4+m] = k; rW[k4+m] = w; m++; if(w > top) top = w; }
     rN[q] = m; relE[i] = top; }
