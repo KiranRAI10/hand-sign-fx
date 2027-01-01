@@ -1,0 +1,17 @@
+<!DOCTYPE html>
+<meta charset="utf-8">
+<style>
+  body{width:270px;margin:0;padding:14px;background:#0b0d14;color:#eef;font:13px/1.45 system-ui,sans-serif}
+  h1{font-size:15px;margin:0 0 10px} label.on{display:flex;justify-content:space-between;align-items:center;padding:9px 11px;background:#171b28;border-radius:9px;cursor:pointer}
+  input{width:18px;height:18px} #status{margin:10px 0;padding:8px 11px;border-radius:9px;background:#10231a;color:#9fe3b9} #status.wait{background:#2a2210;color:#ffd98a} #status.off{background:#171b28;color:#aab}
+  .row{display:flex;gap:6px;margin-top:7px} select,button{flex:1;min-width:0;background:#1d2232;color:#eef;border:1px solid #39405a;border-radius:8px;padding:7px 8px;font:inherit;cursor:pointer} button:disabled,select:disabled{opacity:.45;cursor:default}
+  details{margin-top:11px;color:#aab} summary{cursor:pointer}
+</style>
+<h1>Hand Sign FX</h1>
+<label class="on"><span>Effects in calls</span><input type="checkbox" id="on"></label>
+<div id="status" class="off">Checking…</div>
+<div class="row"><select id="fx" aria-label="Effect"></select><button id="play" style="flex:0 0 auto">▶ Play</button></div>
+<div class="row"><button id="scan">📷 Scan room</button><button id="mute">🔊 Sound on</button></div>
+<details><summary>Hand signs</summary>
+✌️ ✊ or 🙏 Itachi's crows<br>✋ ✊ ✋ Rasengan<br>☝️ ✋ Chidori<br>✊ ✌️ ✋ Fireball<br>👎 ✊ Amaterasu<br>🤟 ✌️ Domain Expansion<br>🤟 ✊ ✋ Kamui<br>🤟 ☝️ ✋ Sling Ring<br>Two palms together, then thrust: Kamehameha</details>
+<script src="popup.js"></script>

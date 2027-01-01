@@ -1,0 +1,18 @@
+{
+  "manifest_version": 3,
+  "name": "Hand Sign FX for calls",
+  "version": "13.0",
+  "description": "Adds your hand sign effects to Messenger and Instagram video calls in the browser. Video is processed on this computer only.",
+  "minimum_chrome_version": "111",
+  "permissions": ["storage"],
+  "action": { "default_popup": "ext/popup.html", "default_title": "Hand Sign FX" },
+  "content_scripts": [
+    { "matches": ["https://*.messenger.com/*", "https://*.facebook.com/*", "https://*.instagram.com/*"], "js": ["ext/page.js"], "world": "MAIN", "run_at": "document_start", "all_frames": true },
+    { "matches": ["https://*.messenger.com/*", "https://*.facebook.com/*", "https://*.instagram.com/*"], "js": ["ext/bridge.js"], "run_at": "document_start", "all_frames": true }
+  ],
+  "web_accessible_resources": [
+    { "resources": ["call.html", "call-segment.html"], "matches": ["https://*.messenger.com/*", "https://*.facebook.com/*", "https://*.instagram.com/*"] }
+  ],
+  "content_security_policy": { "extension_pages": "script-src 'self' 'wasm-unsafe-eval'; object-src 'self'" },
+  "cross_origin_embedder_policy": { "value": "require-corp" }
+}
